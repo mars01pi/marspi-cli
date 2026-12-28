@@ -10,6 +10,7 @@ import (
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/i18n"
+	"github.com/mars/marspi-cli/internal/permissions"
 	"github.com/mars/marspi-cli/internal/prompt"
 	"github.com/mars/marspi-cli/internal/routing"
 	"github.com/mars/marspi-cli/internal/runtime"
@@ -36,16 +37,17 @@ type App struct {
 	provider llm.Provider
 	routed   *routing.RoutedProvider
 	registry *tool.Registry
+	source   *tool.Registry
 	prompt   *prompt.System
 	runner   *agent.Runner
 }
 
 // NewApp 依据配置装配 App。
 func NewApp(cfg *config.Config) *App {
-	return newApp(cfg, ui.NewPrinter(), nil)
+	return newApp(cfg, ui.NewPrinter(), nil, false)
 }
 
-func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root) *App {
+func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root, nonInteractive bool) *App {
 	i18n.SetLang(cfg.Lang)
 
 	var registry *tool.Registry
@@ -81,6 +83,21 @@ func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root) *App
 			}
 		}
 	}
+	mode := cfg.Permission
+	if readOnlyRoot != nil && strings.TrimSpace(mode) == "" {
+		mode = string(permissions.ReadOnly)
+	}
+	parsedMode, err := permissions.ParseMode(mode)
+	if err != nil {
+		console.Warning(err.Error() + "; using legacy permission behavior")
+		parsedMode = permissions.Legacy
+	}
+	source := registry
+	registry = permissions.WrapRegistry(source, console, permissions.Policy{
+		Mode:    parsedMode,
+		Root:    cfg.ProjectRoot,
+		Approve: console.PromptApply,
+	})
 
 	var provider llm.Provider = llm.NewProvider(cfg.Model, cfg.APIURL, cfg.APIKey)
 	var routed *routing.RoutedProvider
@@ -98,7 +115,7 @@ func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root) *App
 		ProjectRoot:       cfg.ProjectRoot,
 		RulesPath:         filepath.Join(cfg.BasePersist, "MARS.md"),
 		SkillDescriptions: skillDescriptions,
-		NonInteractive:    readOnlyRoot != nil,
+		NonInteractive:    nonInteractive || readOnlyRoot != nil,
 		ToolNames:         registry.Names(),
 	})
 
@@ -113,14 +130,14 @@ func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root) *App
 	}
 
 	return &App{
-		cfg: cfg, console: console, provider: provider, routed: routed, registry: registry,
+		cfg: cfg, console: console, provider: provider, routed: routed, registry: registry, source: source,
 		prompt: sys, runner: runner,
 	}
 }
 
 // Run 启动交互式 REPL
 func (a *App) Run() error {
-	defer func() { _ = a.registry.Close() }()
+	defer func() { _ = a.Close() }()
 
 	if err := a.cfg.Initialize(); err != nil {
 		return err
@@ -144,6 +161,19 @@ func (a *App) Run() error {
 		return a.runPlain(active)
 	}
 	return a.runTUI(active)
+}
+
+func (a *App) Close() error {
+	var first error
+	if a.registry != nil {
+		first = a.registry.Close()
+	}
+	if a.source != nil && a.source != a.registry {
+		if err := a.source.Close(); first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // runPlain 使用单行 bufio REPL（管道或非 TTY 时）。

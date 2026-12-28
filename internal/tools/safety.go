@@ -64,6 +64,13 @@ func checkCommandSafety(command string) (bool, string) {
 	return false, ""
 }
 
+// DangerousCommandReason reports whether a shell command matches a known
+// destructive command pattern. The reason is intended for permission prompts.
+func DangerousCommandReason(command string) (string, bool) {
+	dangerous, reason := checkCommandSafety(command)
+	return reason, dangerous
+}
+
 // validateFilePath 校验路径必须位于项目根目录内，且不是目录，对齐 _validate_file_path。
 func validateFilePath(root, path string) string {
 	abs, err := filepath.Abs(path)
@@ -72,7 +79,13 @@ func validateFilePath(root, path string) string {
 	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		real = abs // 文件可能尚不存在（write 新文件）
+		// The target may not exist yet. Resolve its parent so a symlinked
+		// workspace root, such as /var on macOS, is compared consistently.
+		if parent, parentErr := filepath.EvalSymlinks(filepath.Dir(abs)); parentErr == nil {
+			real = filepath.Join(parent, filepath.Base(abs))
+		} else {
+			real = abs
+		}
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {

@@ -36,6 +36,9 @@ export MARS_KEY=sk-your-key
 export MARS_API_URL=https://api.deepseek.com
 export MARS_MODEL=deepseek-v4-flash
 
+# 交互模式的工具权限，可选 legacy / read-only / workspace-write / full-access
+export MARS_PERMISSION=workspace-write
+
 # 3. 启动交互模式（默认 TUI）
 ./marspi-cli
 
@@ -124,12 +127,15 @@ printf '概括 README.md' | ./marspi-cli run
 | `MARS_DEBUG` | — | `=1` 开启调试日志（TUI 内嵌显示） |
 | `MARS_PLAIN` | — | `=1` 禁用 TUI，使用单行 REPL |
 | `MARS_STREAM` | `1` | `=1`/`on` 启用 SSE 流式输出；`0`/`off` 回退非流式 |
+| `MARS_PERMISSION` | `legacy` | 交互模式权限：`legacy` / `read-only` / `workspace-write` / `full-access` |
 | `MARSPI_CHECKPOINT_DB` | `.marspicli/checkpoints.db` | Supervisor / DevFlow 图检查点 SQLite 路径 |
 | `MARSPI_DEVFLOW_ALLOW_PUSH` | `true` | `=0`/`false` 时 DevFlow 跳过 push（等同 `--no-push`） |
 
 持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）
 
 CLI 负责读取 `MARS_*` 配置、装配系统提示词和管理会话文件。交互式 Plain、TUI 和 `/loop` 都调用 Core 的 `agent.Run`，运行结束（包括取消）后由 CLI 保存一次会话。`session.json` 沿用原有消息数组格式，并支持从旧 `.tmp` 文件恢复；`/new` 备份后立即保存新会话，`/compact` 成功后立即保存。提示词只为当前已注册的工具生成使用指引。
+
+工具权限由 CLI 的 `PermissionPolicy` 统一决策。交互模式默认 `legacy`，保持原有的工具确认行为。`read-only` 只允许读取类工具；`workspace-write` 对项目内写入和 Shell 请求确认；`full-access` 允许项目内写入和普通 Shell，危险 Shell、项目外路径及 MCP 工具仍请求确认。命令行的 `--permission` 优先于 `MARS_PERMISSION`。`run` 默认使用 `read-only`，无交互审批能力时，策略要求确认的工具会被拒绝。
 
 CLI 在 `internal/tools` 中显式装配文件、Shell、搜索、记忆、技能、RAG、图片和完成工具；Core 提供工具协议、schema、注册表、执行、取消和 provider 生命周期。
 

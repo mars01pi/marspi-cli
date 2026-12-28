@@ -15,12 +15,14 @@ import (
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/headless"
+	"github.com/mars/marspi-cli/internal/permissions"
 	"github.com/mars/marspi-cli/internal/ui"
 )
 
 func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	code := 0
 	var doctor bool
+	var permission string
 	root := &cobra.Command{
 		Use: "marspi-cli", Short: "Marspi coding assistant", Args: cobra.NoArgs,
 		Version: config.Version, SilenceErrors: true, SilenceUsage: true,
@@ -28,6 +30,12 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 			if doctor {
 				code = Doctor(cfg)
 				return nil
+			}
+			if permission != "" {
+				cfg.Permission = permission
+			}
+			if _, err := permissions.ParseMode(cfg.Permission); err != nil {
+				return err
 			}
 			code = 1
 			if err := NewApp(cfg).Run(); err != nil {
@@ -40,6 +48,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	root.SetVersionTemplate("marspi-cli v{{.Version}}\n")
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.Flags().BoolVar(&doctor, "doctor", false, "run environment diagnostics and exit")
+	root.PersistentFlags().StringVar(&permission, "permission", "", "tool permission mode: legacy, read-only, workspace-write or full-access")
 	root.AddCommand(&cobra.Command{
 		Use: "flash-ext", Short: "Run the OpenAI-compatible proxy", DisableFlagParsing: true,
 		RunE: func(command *cobra.Command, args []string) error {
@@ -54,7 +63,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 			return nil
 		},
 	})
-	root.AddCommand(runCommand(cfg, &code))
+	root.AddCommand(runCommand(cfg, &code, &permission))
 	if len(args) > 0 && (args[0] == "-doctor" || args[0] == "-version" || args[0] == "-help") {
 		args = append([]string{"-" + args[0]}, args[1:]...)
 	}
@@ -73,13 +82,21 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	return code
 }
 
-func runCommand(cfg *config.Config, code *int) *cobra.Command {
+func runCommand(cfg *config.Config, code *int, permission *string) *cobra.Command {
 	var jsonOutput, streamJSON bool
 	var timeout time.Duration
 	command := &cobra.Command{
-		Use: "run [prompt]", Short: "Run one prompt with read-only tools and exit",
-		Long: "Run a single prompt with optional piped context. Tools are limited to reading, searching and reporting the result. No interactive session is loaded or saved.",
+		Use: "run [prompt]", Short: "Run one prompt and exit",
+		Long: "Run a single prompt with optional piped context. The default permission mode is read-only. No interactive session is loaded or saved.",
 		RunE: func(command *cobra.Command, args []string) error {
+			if *permission != "" {
+				cfg.Permission = *permission
+			} else {
+				cfg.Permission = string(permissions.ReadOnly)
+			}
+			if _, err := permissions.ParseMode(cfg.Permission); err != nil {
+				return err
+			}
 			if timeout < 0 {
 				return errors.New("--timeout must be positive or zero")
 			}
@@ -163,13 +180,17 @@ func runOnce(ctx context.Context, cfg *config.Config, input string, format headl
 			}
 		},
 	})
-	root, err := os.OpenRoot(cfg.ProjectRoot)
-	if err != nil {
-		return fmt.Errorf("open project: %w", err)
+	var root *os.Root
+	var err error
+	if cfg.Permission == string(permissions.ReadOnly) {
+		root, err = os.OpenRoot(cfg.ProjectRoot)
+		if err != nil {
+			return fmt.Errorf("open project: %w", err)
+		}
+		defer root.Close()
 	}
-	defer root.Close()
-	app := newApp(cfg, printer, root)
-	defer app.registry.Close()
+	app := newApp(cfg, printer, root, true)
+	defer app.Close()
 	active, err := app.openSession("")
 	if err != nil {
 		return err

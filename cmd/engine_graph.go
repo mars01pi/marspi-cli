@@ -20,6 +20,7 @@ func (a *App) runGraphLoopEngine(ctx context.Context, goal string, maxIter int) 
 		Goal:         goal,
 		MaxIter:      maxIter,
 		SystemPrompt: a.prompt.Assemble(),
+		Model:        a.modelClient(),
 		Provider:     a.provider,
 		Registry:     a.registry,
 		Reporter:     a.console,

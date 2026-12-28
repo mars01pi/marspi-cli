@@ -7,10 +7,11 @@ import (
 
 	"github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-core/agentctx"
+	"github.com/mars/marspi-core/llm"
 )
 
 func (a *App) newSession(path, systemPrompt string) (*agentctx.Manager, error) {
-	history := agentctx.New(a.cfg.MaxContext, a.provider, a.registry.Schemas(), a.console)
+	history := agentctx.NewWithModel(a.cfg.MaxContext, a.modelClient(), a.console)
 	messages, err := (session.File{Path: path}).Load()
 	if err != nil {
 		if !errors.Is(err, session.ErrCorrupt) {
@@ -23,6 +24,13 @@ func (a *App) newSession(path, systemPrompt string) (*agentctx.Manager, error) {
 		history.AppendSystem(systemPrompt)
 	}
 	return history, nil
+}
+
+func (a *App) modelClient() llm.Model {
+	if a.model != nil {
+		return a.model
+	}
+	return llm.FromProvider(a.provider)
 }
 
 func (a *App) runSession(runCtx context.Context, history *agentctx.Manager, path, input string) error {

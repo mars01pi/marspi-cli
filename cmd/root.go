@@ -35,6 +35,7 @@ type App struct {
 	cfg      *config.Config
 	console  *ui.Printer
 	provider llm.Provider
+	model    llm.Model
 	routed   *llm.RoutedProvider
 	registry *tool.Registry
 	mem      *memory.Manager
@@ -86,6 +87,7 @@ func NewApp(cfg *config.Config) *App {
 			console.Warning("Failed to load " + cfg.ProvidersFile + ", falling back to single provider")
 		}
 	}
+	model := llm.FromProvider(provider)
 	sys := prompt.New(prompt.Options{
 		ProjectRoot:       cfg.ProjectRoot,
 		RulesPath:         filepath.Join(cfg.BasePersist, "MARS.md"),
@@ -94,6 +96,7 @@ func NewApp(cfg *config.Config) *App {
 	})
 
 	runner := &agent.Runner{
+		Model:      model,
 		Provider:   provider,
 		Registry:   registry,
 		Events:     agent.NewEmitter(),
@@ -103,7 +106,7 @@ func NewApp(cfg *config.Config) *App {
 	}
 
 	return &App{
-		cfg: cfg, console: console, provider: provider, routed: routed, registry: registry,
+		cfg: cfg, console: console, provider: provider, model: model, routed: routed, registry: registry,
 		mem: mem, skills: skills, prompt: sys, runner: runner,
 	}
 }

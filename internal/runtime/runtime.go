@@ -90,6 +90,14 @@ func (session *Session) Subscribe(handler events.Handler) func() {
 }
 
 func (session *Session) Submit(parent context.Context, input string) (<-chan Outcome, error) {
+	return session.submit(parent, input, true)
+}
+
+func (session *Session) SubmitPrompt(parent context.Context, input string) (<-chan Outcome, error) {
+	return session.submit(parent, input, false)
+}
+
+func (session *Session) submit(parent context.Context, input string, commands bool) (<-chan Outcome, error) {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if session.closed {
@@ -105,7 +113,7 @@ func (session *Session) Submit(parent context.Context, input string) (<-chan Out
 	go func() {
 		session.events.Start()
 		unsubscribe := session.runner.Events.Subscribe(session.events.Accept)
-		outcome := session.execute(ctx, input)
+		outcome := session.execute(ctx, input, commands)
 		unsubscribe()
 		session.events.Finish(outcome.Result, outcome.Err)
 		cancel()
@@ -119,12 +127,14 @@ func (session *Session) Submit(parent context.Context, input string) (<-chan Out
 	return result, nil
 }
 
-func (session *Session) execute(ctx context.Context, input string) Outcome {
+func (session *Session) execute(ctx context.Context, input string, commands bool) Outcome {
 	if err := ctx.Err(); err != nil {
 		return Outcome{Err: err}
 	}
-	if handled, err := session.command(ctx, input); handled {
-		return Outcome{Err: err}
+	if commands {
+		if handled, err := session.command(ctx, input); handled {
+			return Outcome{Err: err}
+		}
 	}
 	if session.router != nil {
 		if err := session.router.RouteContext(ctx, input, session.history.ToolFingerprint(10)); err != nil {

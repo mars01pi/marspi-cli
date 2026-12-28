@@ -9,8 +9,9 @@ import (
 
 // ctx 是工具共享的运行环境（配置与输出器）。
 type ctx struct {
-	root    string
-	console Host
+	root     string
+	console  Host
+	readRoot *os.Root
 }
 
 // readTool 读取文件（文本或图片；图片路由到 view_image）。
@@ -43,7 +44,11 @@ func (t *readTool) Run(args map[string]any) Result {
 	if imageExts[ext] && !hasOff && !hasLim {
 		return t.image.Run(map[string]any{"path": path})
 	}
-	data, err := os.ReadFile(path)
+	path, err := t.c.readPath(path)
+	if err != nil {
+		return Fail(err.Error())
+	}
+	data, err := t.c.readFile(path)
 	if err != nil {
 		return Fail("read " + path + " error: " + err.Error())
 	}
@@ -60,13 +65,11 @@ func (t *readTool) Run(args map[string]any) Result {
 	if v, ok := argInt(args, "limit"); ok {
 		limit = v
 	}
-	if offset > len(lines) {
-		offset = len(lines)
+	if offset < 0 || limit < 0 {
+		return Fail("read error: offset and limit must be non-negative")
 	}
-	end := offset + limit
-	if end > len(lines) {
-		end = len(lines)
-	}
+	offset = min(offset, len(lines))
+	end := offset + min(limit, len(lines)-offset)
 	var b strings.Builder
 	for i := offset; i < end; i++ {
 		b.WriteString(padLineNo(i + 1))
@@ -203,13 +206,17 @@ func (t *searchTool) Run(args map[string]any) Result {
 		base = "."
 	}
 	pattern := strings.ReplaceAll(base+"/"+pat, "//", "/")
-	files, err := globRecursive(pattern)
+	pattern, err := t.c.readPath(pattern)
+	if err != nil {
+		return Fail(err.Error())
+	}
+	files, err := t.c.globRecursive(pattern)
 	if err != nil {
 		return Fail("search error: " + err.Error())
 	}
 	// 按修改时间降序
 	sort.SliceStable(files, func(i, j int) bool {
-		return mtime(files[i]) > mtime(files[j])
+		return t.c.mtime(files[i]) > t.c.mtime(files[j])
 	})
 	if len(files) == 0 {
 		return OK("none")
@@ -217,8 +224,8 @@ func (t *searchTool) Run(args map[string]any) Result {
 	return OK(strings.Join(files, "\n"))
 }
 
-func mtime(p string) int64 {
-	fi, err := os.Stat(p)
+func (c *ctx) mtime(p string) int64 {
+	fi, err := c.stat(p)
 	if err != nil {
 		return 0
 	}

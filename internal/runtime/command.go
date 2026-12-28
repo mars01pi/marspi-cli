@@ -15,7 +15,6 @@ func IsStop(input string) bool { return input == "/s" || input == "/stop" }
 
 func (a *Session) command(ctx context.Context, input string) (bool, error) {
 	name, _, _ := strings.Cut(input, " ")
-	file := session.File{Path: a.path}
 	switch name {
 	case "/df", "/devflow":
 		req, ok := parseDevflowRequest(input)
@@ -52,18 +51,20 @@ func (a *Session) command(ctx context.Context, input string) (bool, error) {
 		if err := a.history.FullCompactContext(ctx, a.runner.RequestOptions); err != nil {
 			return true, err
 		}
-		if err := file.Save(a.history.Messages); err != nil {
+		if err := a.saveHistory(); err != nil {
 			return true, fmt.Errorf("save session: %w", err)
 		}
 		a.console.Success("Full compact success.")
 	case input == "/n" || input == "/new":
-		if _, err := file.Backup(); err != nil {
-			return true, fmt.Errorf("back up session: %w", err)
+		if a.path != "" {
+			if _, err := (session.File{Path: a.path}).Backup(); err != nil {
+				return true, fmt.Errorf("back up session: %w", err)
+			}
 		}
 		a.history.Clear()
 		a.history.ClearRuntimeInjections()
 		a.history.AppendSystem(a.systemPrompt)
-		if err := file.Save(a.history.Messages); err != nil {
+		if err := a.saveHistory(); err != nil {
 			return true, fmt.Errorf("save session: %w", err)
 		}
 		a.console.Success("New session created.")
@@ -92,6 +93,13 @@ func parseLoopGoal(userInput string) (goal string, ok bool) {
 	}
 	goal = strings.TrimSpace(rest)
 	return goal, goal != ""
+}
+
+func (a *Session) saveHistory() error {
+	if a.path == "" {
+		return nil
+	}
+	return (session.File{Path: a.path}).Save(a.history.Messages)
 }
 
 func (a *Session) helper() {

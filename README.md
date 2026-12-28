@@ -1,6 +1,6 @@
 # Marspi CLI
 
-[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 [![Bubble Tea](https://img.shields.io/badge/TUI-Bubble%20Tea-ff69b4)](https://github.com/charmbracelet/bubbletea)
 
@@ -50,6 +50,31 @@ export MARS_MODEL=deepseek-v4-flash
 
 ---
 
+## 单次执行与管道输入
+
+```bash
+./marspi-cli run "说明这个项目的启动流程"
+git diff | ./marspi-cli run --json "审查变更，指出可能的回归"
+./marspi-cli run --stream-json --timeout 2m "找出会话保存的位置"
+printf '概括 README.md' | ./marspi-cli run
+```
+
+`run` 将整个标准输入作为一次任务处理，最后一行无需换行。若同时提供提示词和管道输入，两者以一个空行分隔，提示词在前。`/new`、`/df` 等斜杠命令会作为普通文本交给模型。
+
+| 格式 | 标准输出 |
+|------|----------|
+| 默认 | 成功时输出最终回答 |
+| `--json` | 一个 JSON 对象，含 `session_id`、`run_id`、`status` 和 `usage`，有回答时含 `content`，执行失败时含 `error` |
+| `--stream-json` | 每行一个 JSON 事件，从 `run.started` 开始，以 `run.completed`、`run.failed`、`run.timeout` 或 `run.canceled` 结束 |
+
+两个 JSON 选项互斥。流式消费时按 `message_id` 拼接 `message.delta` 的 `delta` 增量。模型未返回增量时可直接取结束事件的 `content`。工具调用按 `tool_call_id` 关联，单次工具失败后模型仍可继续回答。需要判定工具是否成功时，请检查 `tool.completed` 的 `status`。事件中省略模型推理字段和原始工具参数。
+
+诊断信息写入标准错误。退出码为 `0` 成功、`1` 执行失败、`2` 参数或配置错误、`124` 超时、`130` 用户中断。`--timeout` 从读完输入后开始计时，默认 `0` 表示不额外限制任务时间。参数或配置检查失败时不会启动任务，也不会输出任务事件。
+
+**访问范围** — 每次运行使用临时会话，不加载或保存交互历史，事件 ID 仅用于关联本次运行。只注册 `read`、`grep`、`search`、`view_image` 和 `attempt_completion`，不启动 MCP，也不提供 Shell 或写入工具。文件工具通过 Go 的 `os.Root` 限制在启动目录内。该目录中的敏感文件仍可能被读取并发送给模型，请在可信项目中运行，处理不可信输入时使用隔离的工作目录。
+
+---
+
 ## ⌨️ TUI 快捷键
 
 | 按键 | 作用 |
@@ -86,7 +111,7 @@ export MARS_MODEL=deepseek-v4-flash
 
 持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）
 
-CLI 负责读取 `MARS_*` 配置、装配系统提示词和管理会话文件。普通模式、TUI 和 `/loop` 都调用 Core 的 `agent.Run`，运行结束（包括取消）后由 CLI 保存一次会话。`session.json` 沿用原有消息数组格式，并支持从旧 `.tmp` 文件恢复；`/new` 备份后立即保存新会话，`/compact` 成功后立即保存。提示词只为当前已注册的工具生成使用指引。
+CLI 负责读取 `MARS_*` 配置、装配系统提示词和管理会话文件。交互式 Plain、TUI 和 `/loop` 都调用 Core 的 `agent.Run`，运行结束（包括取消）后由 CLI 保存一次会话。`session.json` 沿用原有消息数组格式，并支持从旧 `.tmp` 文件恢复；`/new` 备份后立即保存新会话，`/compact` 成功后立即保存。提示词只为当前已注册的工具生成使用指引。
 
 CLI 在 `internal/tools` 中显式装配文件、Shell、搜索、记忆、技能、RAG、图片和完成工具；Core 提供工具协议、schema、注册表、执行、取消和 provider 生命周期。
 
@@ -145,14 +170,16 @@ export MARS_ROUTING=on
 marspi-cli/
 ├── main.go                 # 入口
 ├── cmd/
-│   ├── root.go             # App 装配 + TUI/Plain 双模式
+│   ├── cli.go              # Cobra 命令入口与 run 子命令
+│   ├── root.go             # App 装配与 Plain 交互
 │   ├── repl.go             # Bubble Tea TUI
-│   ├── session.go          # 会话加载与单轮运行后的保存
-│   ├── engine.go           # Loop Engineering
 │   ├── flashext.go         # Flash-ext 代理
 │   └── doctor.go           # 环境诊断
 ├── internal/
 │   ├── config/             # 配置加载
+│   ├── events/             # 任务、消息和工具事件关联
+│   ├── headless/           # 单次执行的文本、JSON 与 JSONL 输出
+│   ├── runtime/            # 会话生命周期、取消、审批与工作流
 │   ├── flashext/           # OpenAI 兼容代理服务
 │   ├── prompt/             # 系统提示词
 │   ├── session/            # JSON 会话存储、恢复与备份

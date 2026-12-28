@@ -42,32 +42,42 @@ type App struct {
 
 // NewApp 依据配置装配 App。
 func NewApp(cfg *config.Config) *App {
+	return newApp(cfg, ui.NewPrinter(), nil)
+}
+
+func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root) *App {
 	i18n.SetLang(cfg.Lang)
-	console := ui.NewPrinter()
 
-	mem := memory.New(cfg.MemoryDir)
-	skills := skill.New(nil)
-	skills.AddBasePath(filepath.Join(cfg.BasePersist, "skills"))
+	var registry *tool.Registry
+	var skillDescriptions string
+	if readOnlyRoot != nil {
+		registry = clitools.NewReadOnlyRegistry(readOnlyRoot, console)
+	} else {
+		mem := memory.New(cfg.MemoryDir)
+		skills := skill.New(nil)
+		skills.AddBasePath(filepath.Join(cfg.BasePersist, "skills"))
+		skillDescriptions = skills.Descriptions()
 
-	var retriever rag.Retriever
-	if cfg.RAGURL != "" {
-		retriever = rag.NewHTTPRetriever(cfg.RAGURL, cfg.RAGAPIKey, 0)
-	}
-	registry := clitools.NewRegistry(clitools.Options{
-		Root:      cfg.ProjectRoot,
-		Host:      console,
-		Memory:    mem,
-		Skills:    skills,
-		SearchKey: cfg.SearchKey,
-		Retriever: retriever,
-		RAGTopK:   cfg.RAGTopK,
-	})
-	if cfg.MCPEnabled {
-		if mcpCfg, err := mcp.LoadMergedConfig(cfg.ProjectRoot); err != nil {
-			console.Warning("Failed to load MCP config, MCP disabled: " + err.Error())
-		} else if len(mcpCfg.MCPServers) > 0 {
-			if err := registry.AddProvider(mcp.NewProvider(mcpCfg)); err != nil {
-				console.Warning("Failed to initialize MCP provider: " + err.Error())
+		var retriever rag.Retriever
+		if cfg.RAGURL != "" {
+			retriever = rag.NewHTTPRetriever(cfg.RAGURL, cfg.RAGAPIKey, 0)
+		}
+		registry = clitools.NewRegistry(clitools.Options{
+			Root:      cfg.ProjectRoot,
+			Host:      console,
+			Memory:    mem,
+			Skills:    skills,
+			SearchKey: cfg.SearchKey,
+			Retriever: retriever,
+			RAGTopK:   cfg.RAGTopK,
+		})
+		if cfg.MCPEnabled {
+			if mcpCfg, err := mcp.LoadMergedConfig(cfg.ProjectRoot); err != nil {
+				console.Warning("Failed to load MCP config, MCP disabled: " + err.Error())
+			} else if len(mcpCfg.MCPServers) > 0 {
+				if err := registry.AddProvider(mcp.NewProvider(mcpCfg)); err != nil {
+					console.Warning("Failed to initialize MCP provider: " + err.Error())
+				}
 			}
 		}
 	}
@@ -87,7 +97,8 @@ func NewApp(cfg *config.Config) *App {
 	sys := prompt.New(prompt.Options{
 		ProjectRoot:       cfg.ProjectRoot,
 		RulesPath:         filepath.Join(cfg.BasePersist, "MARS.md"),
-		SkillDescriptions: skills.Descriptions(),
+		SkillDescriptions: skillDescriptions,
+		NonInteractive:    readOnlyRoot != nil,
 		ToolNames:         registry.Names(),
 	})
 

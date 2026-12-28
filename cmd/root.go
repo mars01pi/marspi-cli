@@ -137,6 +137,11 @@ func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root, nonI
 
 // Run 启动交互式 REPL
 func (a *App) Run() error {
+	return a.RunSession(filepath.Join(a.cfg.SessionDir, "session.json"))
+}
+
+// RunSession starts an interactive frontend for the supplied session file.
+func (a *App) RunSession(path string) error {
 	defer func() { _ = a.Close() }()
 
 	if err := a.cfg.Initialize(); err != nil {
@@ -152,7 +157,7 @@ func (a *App) Run() error {
 		return ErrConfig
 	}
 
-	active, err := a.openSession(filepath.Join(a.cfg.SessionDir, "session.json"))
+	active, err := a.openSession(path)
 	if err != nil {
 		return err
 	}

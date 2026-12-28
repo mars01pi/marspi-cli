@@ -45,6 +45,13 @@ export MARS_PERMISSION=workspace-write
 # 环境诊断
 ./marspi-cli -doctor
 
+# 会话管理
+./marspi-cli session list
+./marspi-cli session new
+./marspi-cli resume <session-id>
+# 也可以使用全局参数恢复会话
+./marspi-cli --session <session-id>
+
 # Flash-ext 代理模式
 ./marspi-cli flash-ext --port 8080
 ```
@@ -131,7 +138,7 @@ printf '概括 README.md' | ./marspi-cli run
 | `MARSPI_CHECKPOINT_DB` | `.marspicli/checkpoints.db` | Supervisor / DevFlow 图检查点 SQLite 路径 |
 | `MARSPI_DEVFLOW_ALLOW_PUSH` | `true` | `=0`/`false` 时 DevFlow 跳过 push（等同 `--no-push`） |
 
-持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）
+持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）。交互模式默认继续使用 `session/session.json`，`session new` 创建的会话保存在 `session/sessions/<session-id>.json`，`session list` 会同步生成 `session/index.json`。旧会话可以使用 `default` 作为 ID，或直接运行不带 `--session` 的交互模式。
 
 CLI 负责读取 `MARS_*` 配置、装配系统提示词和管理会话文件。交互式 Plain、TUI 和 `/loop` 都调用 Core 的 `agent.Run`，运行结束（包括取消）后由 CLI 保存一次会话。`session.json` 沿用原有消息数组格式，并支持从旧 `.tmp` 文件恢复；`/new` 备份后立即保存新会话，`/compact` 成功后立即保存。提示词只为当前已注册的工具生成使用指引。
 
@@ -211,6 +218,9 @@ marspi-cli/
 │   ├── i18n/               # 国际化 (en/zh)
 │   └── ui/                 # TUI 事件 + Printer + Hooks
 └── .marspicli/             # 持久化目录
+    └── session/
+        ├── session.json    # 兼容旧版本的默认会话
+        └── sessions/       # 由 session new 创建的会话
 ```
 
 ---

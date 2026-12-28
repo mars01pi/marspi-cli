@@ -6,14 +6,65 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/mars/marspi-core/llm"
 )
 
 var ErrCorrupt = errors.New("session file is corrupted")
+var ErrLocked = errors.New("session is locked")
 
 type File struct {
 	Path string
+}
+
+type lockRecord struct {
+	PID       int    `json:"pid"`
+	CreatedAt string `json:"created_at"`
+}
+
+// Lock reserves a session path for one runtime instance. The lock is held
+// until the returned release function is called.
+func (file File) Lock() (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(file.Path), 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := file.Path + ".lock"
+	record, err := json.Marshal(lockRecord{PID: os.Getpid(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, err
+	}
+	handle, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("%w: %s (%s)", ErrLocked, lockPath, lockDescription(lockPath))
+		}
+		return nil, err
+	}
+	if _, err := handle.Write(record); err != nil {
+		_ = handle.Close()
+		_ = os.Remove(lockPath)
+		return nil, err
+	}
+	if err := handle.Close(); err != nil {
+		_ = os.Remove(lockPath)
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { _ = os.Remove(lockPath) }) }, nil
+}
+
+func lockDescription(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "lock metadata unavailable"
+	}
+	var record lockRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		return "lock metadata invalid"
+	}
+	return fmt.Sprintf("pid=%d created_at=%s", record.PID, record.CreatedAt)
 }
 
 func (file File) Load() ([]llm.Message, error) {

@@ -23,6 +23,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	code := 0
 	var doctor bool
 	var permission string
+	var sessionID string
 	root := &cobra.Command{
 		Use: "marspi-cli", Short: "Marspi coding assistant", Args: cobra.NoArgs,
 		Version: config.Version, SilenceErrors: true, SilenceUsage: true,
@@ -37,8 +38,12 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 			if _, err := permissions.ParseMode(cfg.Permission); err != nil {
 				return err
 			}
+			path, err := resolveSessionPath(cfg, sessionID)
+			if err != nil {
+				return err
+			}
 			code = 1
-			if err := NewApp(cfg).Run(); err != nil {
+			if err := NewApp(cfg).RunSession(path); err != nil {
 				return err
 			}
 			code = 0
@@ -49,6 +54,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.Flags().BoolVar(&doctor, "doctor", false, "run environment diagnostics and exit")
 	root.PersistentFlags().StringVar(&permission, "permission", "", "tool permission mode: legacy, read-only, workspace-write or full-access")
+	root.PersistentFlags().StringVar(&sessionID, "session", "", "resume an interactive session by id")
 	root.AddCommand(&cobra.Command{
 		Use: "flash-ext", Short: "Run the OpenAI-compatible proxy", DisableFlagParsing: true,
 		RunE: func(command *cobra.Command, args []string) error {
@@ -63,7 +69,9 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 			return nil
 		},
 	})
-	root.AddCommand(runCommand(cfg, &code, &permission))
+	root.AddCommand(runCommand(cfg, &code, &permission, &sessionID))
+	root.AddCommand(sessionCommand(cfg, &code, &permission))
+	root.AddCommand(resumeCommand(cfg, &code, &permission))
 	if len(args) > 0 && (args[0] == "-doctor" || args[0] == "-version" || args[0] == "-help") {
 		args = append([]string{"-" + args[0]}, args[1:]...)
 	}
@@ -82,13 +90,16 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	return code
 }
 
-func runCommand(cfg *config.Config, code *int, permission *string) *cobra.Command {
+func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *cobra.Command {
 	var jsonOutput, streamJSON bool
 	var timeout time.Duration
 	command := &cobra.Command{
 		Use: "run [prompt]", Short: "Run one prompt and exit",
 		Long: "Run a single prompt with optional piped context. The default permission mode is read-only. No interactive session is loaded or saved.",
 		RunE: func(command *cobra.Command, args []string) error {
+			if *sessionID != "" {
+				return errors.New("--session cannot be used with run")
+			}
 			if *permission != "" {
 				cfg.Permission = *permission
 			} else {

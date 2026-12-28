@@ -2,11 +2,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/mars/marspi-cli/internal/config"
+	sessionstore "github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-cli/internal/ui"
 )
 
@@ -32,36 +32,38 @@ func Doctor(cfg *config.Config) int {
 	if fi, err := os.Stat(cfg.SessionDir); err != nil || !fi.IsDir() {
 		results = append(results, check{false, "session directory not found"})
 	} else {
-		entries, _ := os.ReadDir(cfg.SessionDir)
-		var files []string
-		for _, e := range entries {
-			n := e.Name()
-			if strings.HasSuffix(n, ".json") && !strings.HasSuffix(n, ".backup") {
-				files = append(files, n)
-			}
-		}
-		results = append(results, check{true, "session: " + itoa(len(files)) + " file(s)"})
-		for _, name := range files {
-			data, err := os.ReadFile(filepath.Join(cfg.SessionDir, name))
-			if err != nil {
-				results = append(results, check{false, "  " + name + ": corrupted — " + err.Error()})
-				continue
-			}
-			var msgs []map[string]any
-			if json.Unmarshal(data, &msgs) != nil {
-				results = append(results, check{false, "  " + name + ": invalid schema (expected list)"})
-				continue
-			}
-			bad := 0
-			for _, m := range msgs {
-				if _, ok := m["role"]; !ok {
-					bad++
+		entries, err := sessionstore.NewStore(cfg.SessionDir).List()
+		if err != nil {
+			results = append(results, check{false, "session listing failed: " + err.Error()})
+		} else {
+			results = append(results, check{true, "session: " + itoa(len(entries)) + " file(s)"})
+			for _, entry := range entries {
+				name := entry.ID
+				if entry.Corrupt {
+					results = append(results, check{false, "  " + name + ": corrupted"})
+					continue
 				}
-			}
-			if bad == 0 {
-				results = append(results, check{true, "  " + name + ": " + itoa(len(msgs)) + " message(s), valid"})
-			} else {
-				results = append(results, check{false, "  " + name + ": " + itoa(bad) + " malformed"})
+				data, err := os.ReadFile(entry.Path)
+				if err != nil {
+					results = append(results, check{false, "  " + name + ": corrupted — " + err.Error()})
+					continue
+				}
+				var msgs []map[string]any
+				if err := json.Unmarshal(data, &msgs); err != nil {
+					results = append(results, check{false, "  " + name + ": invalid schema (expected list)"})
+					continue
+				}
+				bad := 0
+				for _, m := range msgs {
+					if _, ok := m["role"]; !ok {
+						bad++
+					}
+				}
+				if bad == 0 {
+					results = append(results, check{true, fmt.Sprintf("  %s: %d message(s), valid", name, len(msgs))})
+				} else {
+					results = append(results, check{false, "  " + name + ": " + itoa(bad) + " malformed"})
+				}
 			}
 		}
 	}

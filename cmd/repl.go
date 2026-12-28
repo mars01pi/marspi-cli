@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/runtime"
 	"github.com/mars/marspi-cli/internal/ui"
@@ -63,8 +64,10 @@ type agentEventMsg struct{ ev ui.Event }
 type tickMsg time.Time
 
 type histItem struct {
-	style string
-	text  string
+	turnID     string
+	toolCallID string
+	style      string
+	text       string
 
 	// kind=="think"：可折叠思考块；text 为摘要，body 为全文。
 	kind     string
@@ -273,7 +276,7 @@ func (a *App) runTUI(active *runtime.Session) error {
 		},
 	})
 	defer a.console.SetHooks(nil)
-	unsubscribe := active.Subscribe(agentTUIHandler(model.post))
+	unsubscribe := active.Subscribe(func(event events.Event) { ui.RenderAgentEvent(model.post, event) })
 	defer unsubscribe()
 	if logx.Enabled() {
 		logx.SetSink(func(message string) {
@@ -582,12 +585,15 @@ func (m *replModel) renderEvent(ev ui.Event) {
 		m.streamDirty = true
 	case ui.EvToolStart:
 		// 不单独占「工具调用」小节；一行进行中状态即可。
-		m.appendHist("tool", ev.Text)
+		m.histItems = append(m.histItems, histItem{style: "tool", text: ev.Text, turnID: ev.TurnID, toolCallID: ev.ToolCallID})
 		m.streamDirty = true
 	case ui.EvToolDone:
 		m.renderToolDone(ev)
 	case ui.EvStreamDelta:
 		m.applyStreamDelta(ev)
+	case ui.EvStreamDiscard:
+		delete(m.live, ev.StreamID)
+		m.streamDirty = true
 	case ui.EvStreamEnd:
 		m.flushStream(ev)
 	case ui.EvError:
@@ -622,11 +628,11 @@ func (m *replModel) renderToolDone(ev ui.Event) {
 
 	switch {
 	case ev.ToolDenied:
-		m.upgradeOrAppendTool("tool-fail", "✗ "+fallback)
+		m.upgradeOrAppendTool(ev, "tool-fail", "✗ "+fallback)
 		m.appendHist("warning", i18n.T("tool.denied"))
 	case ev.ToolOK:
 		// 成功：一行 ✓ name preview，不展开结果（对齐 Cursor 默认折叠）
-		m.upgradeOrAppendTool("tool-ok", "✓ "+fallback)
+		m.upgradeOrAppendTool(ev, "tool-ok", "✓ "+fallback)
 		if replToolOKPreviewMax > 0 {
 			show := ev.ToolResultLines
 			if len(show) > replToolOKPreviewMax {
@@ -641,7 +647,7 @@ func (m *replModel) renderToolDone(ev ui.Event) {
 			}
 		}
 	default:
-		m.upgradeOrAppendTool("tool-fail", "✗ "+fallback)
+		m.upgradeOrAppendTool(ev, "tool-fail", "✗ "+fallback)
 		show := ev.ToolResultLines
 		if len(show) > replToolFailPreview {
 			show = show[:replToolFailPreview]
@@ -660,30 +666,19 @@ func (m *replModel) renderToolDone(ev ui.Event) {
 	m.streamDirty = true
 }
 
-// upgradeOrAppendTool 把最近一条 › tool 行改成 ✓/✗，保留参数预览。
-func (m *replModel) upgradeOrAppendTool(style, text string) {
-	for i := len(m.histItems) - 1; i >= 0; i-- {
-		hl := m.histItems[i]
-		if hl.kind == "think" {
-			break
+func (m *replModel) upgradeOrAppendTool(event ui.Event, style, text string) {
+	for index := len(m.histItems) - 1; index >= 0; index-- {
+		item := &m.histItems[index]
+		if item.style != "tool" || item.turnID != event.TurnID || item.toolCallID != event.ToolCallID {
+			continue
 		}
-		if hl.style == "tool" {
-			if strings.HasPrefix(hl.text, "› ") {
-				prefix := "✓ "
-				if style == "tool-fail" {
-					prefix = "✗ "
-				}
-				m.histItems[i] = histItem{style: style, text: prefix + strings.TrimPrefix(hl.text, "› ")}
-				return
-			}
-			m.histItems[i] = histItem{style: style, text: text}
-			return
+		prefix := "✓ "
+		if style == "tool-fail" {
+			prefix = "✗ "
 		}
-		if hl.style == "tool-ok" || hl.style == "tool-fail" ||
-			hl.style == "output" || hl.style == "section" ||
-			hl.style == "user" {
-			break
-		}
+		item.style = style
+		item.text = prefix + strings.TrimPrefix(item.text, "› ")
+		return
 	}
 	m.appendHist(style, text)
 }
@@ -731,7 +726,6 @@ func (m *replModel) finishAgent() {
 	if !strings.HasPrefix(m.statusBar, "round ") {
 		m.statusBar = replHelpHint
 	}
-
 }
 
 func (m *replModel) submit() (tea.Model, tea.Cmd) {

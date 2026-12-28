@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/ui"
 	"github.com/mars/marspi-core/agent"
@@ -14,26 +15,26 @@ type consoleStreamState struct {
 	spinnerStopped bool
 	thinkingOpen   bool
 	outputOpen     bool
-	thinkingLen    int
-	outputLen      int
-}
-
-func (s *consoleStreamState) reset() {
-	*s = consoleStreamState{}
 }
 
 // ConsoleSink 将 agent 事件渲染到 Printer（plain REPL / 非 TUI 模式）。
-func ConsoleSink(p *ui.Printer) agent.Handler {
+func ConsoleSink(p *ui.Printer) events.Handler {
 	if p == nil {
-		return func(agent.Event) {}
+		return func(events.Event) {}
 	}
-	var stream consoleStreamState
-	return func(ev agent.Event) {
+	streams := map[string]*consoleStreamState{}
+	return func(event events.Event) {
+		ev := event.Event
 		switch ev.Type {
+		case events.TaskEnd:
+			clear(streams)
 		case agent.EventRunStart:
 		case agent.EventRunEnd:
 		case agent.EventTurnStart:
 			if !p.TUIMode() {
+				if ev.AgentID != "" {
+					p.Text(ev.AgentID)
+				}
 				p.RoundMarker(ev.Iteration)
 			}
 		case agent.EventTurnEnd:
@@ -41,22 +42,30 @@ func ConsoleSink(p *ui.Printer) agent.Handler {
 			p.StartSpinner(ev.Text)
 		case agent.EventLLMEnd:
 			p.EndSpinner()
-			stream.spinnerStopped = true
+
 			p.TokenUsage(ev.Iteration, ev.Usage.PromptTokens, ev.Usage.CompletionTokens,
 				ev.ContextTokens, ev.MaxContext)
 		case agent.EventMessageStart:
-			stream.reset()
+			streams[event.MessageID] = &consoleStreamState{}
 		case agent.EventMessageDelta:
 			if p.TUIMode() {
 				return
 			}
-			stream.onDelta(p, ev)
+			stream := streams[event.MessageID]
+			if stream == nil {
+				stream = &consoleStreamState{}
+				streams[event.MessageID] = stream
+			}
+			stream.onDelta(p, event)
 		case agent.EventMessageEnd:
 			if p.TUIMode() {
 				return
 			}
-			if ev.Streamed {
+			if stream := streams[event.MessageID]; stream != nil {
+				delete(streams, event.MessageID)
 				stream.finishPlain(p)
+			}
+			if ev.Streamed {
 				return
 			}
 			if ev.Reasoning != "" {
@@ -90,7 +99,7 @@ func ConsoleSink(p *ui.Printer) agent.Handler {
 	}
 }
 
-func (s *consoleStreamState) onDelta(p *ui.Printer, ev agent.Event) {
+func (s *consoleStreamState) onDelta(p *ui.Printer, ev events.Event) {
 	if !s.spinnerStopped {
 		p.EndSpinner()
 		s.spinnerStopped = true
@@ -101,27 +110,24 @@ func (s *consoleStreamState) onDelta(p *ui.Printer, ev agent.Event) {
 			s.thinkingOpen = true
 			p.Section(i18n.T("llm.thinking"))
 		}
-		if n := len(ev.Delta); n > s.thinkingLen {
-			streamPrint(p, "  "+ui.Dim+ev.Delta[s.thinkingLen:]+ui.Reset)
-			s.thinkingLen = n
+		if ev.Fragment != "" {
+			streamPrint(p, ui.Dim+ev.Fragment+ui.Reset)
 		}
 	case agent.DeltaContent:
 		if !s.outputOpen {
 			s.outputOpen = true
 			p.Section(i18n.T("llm.output"))
 		}
-		if n := len(ev.Delta); n > s.outputLen {
-			streamPrint(p, "  "+ui.Soft+ev.Delta[s.outputLen:]+ui.Reset)
-			s.outputLen = n
+		if ev.Fragment != "" {
+			streamPrint(p, ui.Soft+ev.Fragment+ui.Reset)
 		}
 	}
 }
 
 func (s *consoleStreamState) finishPlain(p *ui.Printer) {
 	if s.thinkingOpen || s.outputOpen {
-		streamPrint(p, "")
+		streamPrint(p, "\n")
 	}
-	s.reset()
 }
 
 func streamPrint(p *ui.Printer, text string) {

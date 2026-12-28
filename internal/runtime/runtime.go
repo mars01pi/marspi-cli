@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-core/agent"
 	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/console"
@@ -49,6 +50,7 @@ type Session struct {
 	path         string
 	systemPrompt string
 	history      *agentctx.Manager
+	events       events.Stream
 
 	mu         sync.Mutex
 	closed     bool
@@ -83,8 +85,8 @@ func New(options Options) (*Session, error) {
 	return session, nil
 }
 
-func (session *Session) Subscribe(handler agent.Handler) func() {
-	return session.runner.Events.Subscribe(handler)
+func (session *Session) Subscribe(handler events.Handler) func() {
+	return session.events.Subscribe(handler)
 }
 
 func (session *Session) Submit(parent context.Context, input string) (<-chan Outcome, error) {
@@ -101,7 +103,11 @@ func (session *Session) Submit(parent context.Context, input string) (<-chan Out
 	session.active = current
 	result := make(chan Outcome, 1)
 	go func() {
+		session.events.Start()
+		unsubscribe := session.runner.Events.Subscribe(session.events.Accept)
 		outcome := session.execute(ctx, input)
+		unsubscribe()
+		session.events.Finish(outcome.Result, outcome.Err)
 		cancel()
 		session.mu.Lock()
 		session.active = nil

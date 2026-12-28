@@ -287,8 +287,15 @@ func (a *App) runTUI(parent context.Context, active *runtime.Session) error {
 	}
 	defer active.Close()
 	defer cancel()
-	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithInput(a.input), tea.WithOutput(a.output), tea.WithContext(ctx))
+	program := tea.NewProgram(model,
+		tea.WithAltScreen(), tea.WithMouseCellMotion(),
+		tea.WithInput(a.input), tea.WithOutput(a.output),
+		tea.WithContext(ctx), tea.WithoutSignalHandler(),
+	)
 	_, err := program.Run()
+	if parent.Err() != nil && errors.Is(err, tea.ErrProgramKilled) {
+		return parent.Err()
+	}
 	return err
 }
 

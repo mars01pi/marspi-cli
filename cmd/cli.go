@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,13 @@ import (
 )
 
 func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return ExecuteContext(context.Background(), cfg, args, stdin, stdout, stderr)
+}
+
+// ExecuteContext runs a command with caller-provided streams and cancellation.
+// The caller owns stdin. For a custom blocking reader, the caller must also
+// unblock any outstanding Read before reusing the stream after cancellation.
+func ExecuteContext(ctx context.Context, cfg *config.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	code := 0
 	var doctor bool
 	var permission string
@@ -79,15 +87,30 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	if err := root.Execute(); err != nil {
+	err := ctx.Err()
+	if err == nil {
+		err = root.ExecuteContext(ctx)
+	}
+	if err != nil {
 		if !errors.Is(err, ErrConfig) {
 			fmt.Fprintln(stderr, "error:", err)
 		}
-		if code == 0 {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return 124
+		case errors.Is(err, context.Canceled):
+			return 130
+		case code == 0:
 			return 2
 		}
 	}
 	return code
+}
+
+// Only session and run commands own these signals. In particular, flash-ext
+// retains its own process lifecycle.
+func interruptContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
 func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *cobra.Command {
@@ -111,7 +134,9 @@ func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *c
 			if timeout < 0 {
 				return errors.New("--timeout must be positive or zero")
 			}
-			input, err := readPrompt(command.InOrStdin(), args)
+			ctx, stop := interruptContext(command.Context())
+			defer stop()
+			input, err := readPrompt(ctx, command.InOrStdin(), args)
 			if err != nil {
 				return err
 			}
@@ -125,8 +150,6 @@ func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *c
 			if streamJSON {
 				format = headless.JSONLines
 			}
-			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt)
-			defer stop()
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -134,12 +157,7 @@ func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *c
 			}
 			*code = 1
 			err = runOnce(ctx, cfg, input, format, command.OutOrStdout(), command.ErrOrStderr())
-			switch {
-			case errors.Is(err, context.DeadlineExceeded):
-				*code = 124
-			case errors.Is(err, context.Canceled):
-				*code = 130
-			case err == nil:
+			if err == nil {
 				*code = 0
 			}
 			return err
@@ -152,7 +170,7 @@ func runCommand(cfg *config.Config, code *int, permission, sessionID *string) *c
 	return command
 }
 
-func readPrompt(reader io.Reader, args []string) (string, error) {
+func readPrompt(ctx context.Context, reader io.Reader, args []string) (string, error) {
 	prompt := strings.Join(args, " ")
 	if file, ok := reader.(*os.File); ok {
 		info, err := file.Stat()
@@ -164,7 +182,15 @@ func readPrompt(reader io.Reader, args []string) (string, error) {
 		}
 	}
 	if reader != nil {
-		data, err := io.ReadAll(reader)
+		in, cleanup, err := commandInput(ctx, reader)
+		if err != nil {
+			return "", err
+		}
+		defer cleanup()
+		data, err := io.ReadAll(in)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		if err != nil {
 			return "", fmt.Errorf("read stdin: %w", err)
 		}
@@ -174,6 +200,9 @@ func readPrompt(reader io.Reader, args []string) (string, error) {
 			}
 			prompt += string(data)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	if strings.TrimSpace(prompt) == "" {
 		return "", errors.New("provide a prompt or pipe input to run")

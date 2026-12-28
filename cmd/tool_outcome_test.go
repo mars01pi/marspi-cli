@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mars/marspi-cli/internal/events"
+	"github.com/mars/marspi-cli/internal/tui"
 	"github.com/mars/marspi-cli/internal/ui"
 	"github.com/mars/marspi-core/agent"
 )
@@ -47,14 +48,14 @@ func TestShellFailureReachesModelAndBothTerminals(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	tui := newReplModel(t.Context(), session, "test")
+	model := tui.New(t.Context(), session, "test")
 	plain := ui.NewPrinter()
 	var lines []ui.Event
 	plain.SetHooks(&ui.Hooks{Silent: true, OnEvent: func(e ui.Event) { lines = append(lines, e) }})
 	var end events.Event
 	defer session.Subscribe(func(event events.Event) {
 		if event.Type == agent.EventToolStart || event.Type == agent.EventToolEnd {
-			ui.RenderAgentEvent(tui.renderEvent, event)
+			ui.RenderAgentEvent(model.RenderEvent, event)
 		}
 		if event.Type == agent.EventToolEnd {
 			end = event
@@ -71,8 +72,8 @@ func TestShellFailureReachesModelAndBothTerminals(t *testing.T) {
 	if end.ToolCallID != "probe" || end.ToolOK || end.Status != "failed" || end.ExitCode == nil || *end.ExitCode != 7 {
 		t.Fatalf("event=%+v", end)
 	}
-	if len(tui.histItems) < 2 || tui.histItems[0].style != "tool-fail" || !strings.Contains(tui.histItems[1].text, "exit code: 7") {
-		t.Fatalf("TUI=%+v", tui.histItems)
+	if len(model.HistorySnapshot()) < 2 || model.HistorySnapshot()[0].Style != "tool-fail" || !strings.Contains(model.HistorySnapshot()[1].Text, "exit code: 7") {
+		t.Fatalf("TUI=%+v", model.HistorySnapshot())
 	}
 	if len(lines) < 2 || lines[len(lines)-1].Kind != ui.EvError || !strings.Contains(lines[0].Text, "exit code: 7") {
 		t.Fatalf("plain=%+v", lines)

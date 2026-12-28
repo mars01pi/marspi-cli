@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-	"os"
 	"strings"
 
 	"github.com/mars/marspi-cli/internal/events"
@@ -133,7 +131,7 @@ func (s *consoleStreamState) finishPlain(p *ui.Printer) {
 
 func streamPrint(p *ui.Printer, text string) {
 	if !p.TUIMode() {
-		fmt.Fprint(os.Stdout, text)
+		p.Raw(text)
 	}
 }
 
@@ -143,9 +141,10 @@ func reportError(console *ui.Printer, msg string) {
 	if rest != "" {
 		console.Text(rest)
 	}
-	fmt.Fprintln(os.Stderr, ui.Red+"✗ "+first+ui.Reset)
+	prefix := ui.Red + "✗ " + first + ui.Reset
+	console.Diagnostic(prefix + "\n")
 	if rest != "" {
-		fmt.Fprintln(os.Stderr, ui.Dim+rest+ui.Reset)
+		console.Diagnostic(ui.Dim + rest + ui.Reset + "\n")
 	}
 }
 

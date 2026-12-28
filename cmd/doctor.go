@@ -12,7 +12,14 @@ import (
 
 // Doctor 运行环境诊断，返回失败项数量，对齐 mangopi 的 doctor。
 func Doctor(cfg *config.Config) int {
-	console := ui.Console
+	return DoctorWithPrinter(cfg, ui.Console)
+}
+
+// DoctorWithPrinter 使用指定输出流运行环境诊断。
+func DoctorWithPrinter(cfg *config.Config, console *ui.Printer) int {
+	if console == nil {
+		console = ui.Console
+	}
 	type check struct {
 		ok  bool
 		msg string

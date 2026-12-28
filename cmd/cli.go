@@ -29,7 +29,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 		Version: config.Version, SilenceErrors: true, SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
 			if doctor {
-				code = Doctor(cfg)
+				code = DoctorWithPrinter(cfg, ui.NewPrinterWithIO(stdin, stdout))
 				return nil
 			}
 			if permission != "" {
@@ -43,7 +43,7 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 				return err
 			}
 			code = 1
-			if err := NewApp(cfg).RunSession(path); err != nil {
+			if err := NewAppWithIO(cfg, stdin, stdout, stderr).RunSessionContext(command.Context(), path); err != nil {
 				return err
 			}
 			code = 0
@@ -70,8 +70,8 @@ func Execute(cfg *config.Config, args []string, stdin io.Reader, stdout, stderr 
 		},
 	})
 	root.AddCommand(runCommand(cfg, &code, &permission, &sessionID))
-	root.AddCommand(sessionCommand(cfg, &code, &permission))
-	root.AddCommand(resumeCommand(cfg, &code, &permission))
+	root.AddCommand(sessionCommand(cfg, &code, &permission, stdin, stdout, stderr))
+	root.AddCommand(resumeCommand(cfg, &code, &permission, stdin, stdout, stderr))
 	if len(args) > 0 && (args[0] == "-doctor" || args[0] == "-version" || args[0] == "-help") {
 		args = append([]string{"-" + args[0]}, args[1:]...)
 	}
@@ -182,7 +182,7 @@ func readPrompt(reader io.Reader, args []string) (string, error) {
 }
 
 func runOnce(ctx context.Context, cfg *config.Config, input string, format headless.Format, stdout, stderr io.Writer) error {
-	printer := ui.NewPrinter()
+	printer := ui.NewPrinterWithStreams(strings.NewReader(""), stdout, stderr)
 	printer.SetHooks(&ui.Hooks{
 		Silent: true, Confirm: func(string) bool { return false },
 		OnEvent: func(event ui.Event) {
@@ -200,7 +200,7 @@ func runOnce(ctx context.Context, cfg *config.Config, input string, format headl
 		}
 		defer root.Close()
 	}
-	app := newApp(cfg, printer, root, true)
+	app := newAppWithIO(cfg, printer, root, true, strings.NewReader(""), stdout)
 	defer app.Close()
 	active, err := app.openSession("")
 	if err != nil {

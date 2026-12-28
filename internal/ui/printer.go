@@ -3,6 +3,7 @@ package ui
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ type Printer struct {
 	stopCh  chan struct{}
 	doneCh  chan struct{}
 	stdin   *bufio.Reader
+	output  io.Writer
+	error   io.Writer
 	hooks   *Hooks
 }
 
@@ -32,7 +35,26 @@ var Console = NewPrinter()
 
 // NewPrinter 创建一个 Printer。
 func NewPrinter() *Printer {
-	return &Printer{stdin: bufio.NewReader(os.Stdin)}
+	return NewPrinterWithStreams(os.Stdin, os.Stdout, os.Stderr)
+}
+
+// NewPrinterWithIO 创建使用指定输入和输出流的 Printer。
+func NewPrinterWithIO(input io.Reader, output io.Writer) *Printer {
+	return NewPrinterWithStreams(input, output, os.Stderr)
+}
+
+// NewPrinterWithStreams 创建使用指定输入、输出和诊断流的 Printer。
+func NewPrinterWithStreams(input io.Reader, output, errorOutput io.Writer) *Printer {
+	if input == nil {
+		input = os.Stdin
+	}
+	if output == nil {
+		output = os.Stdout
+	}
+	if errorOutput == nil {
+		errorOutput = os.Stderr
+	}
+	return &Printer{stdin: bufio.NewReader(input), output: output, error: errorOutput}
 }
 
 // SetHooks 配置 TUI 转发；hooks 为 nil 时恢复标准输出模式。
@@ -53,10 +75,24 @@ func (p *Printer) TUIMode() bool {
 	return p.hooks != nil && p.hooks.Silent
 }
 
-func clearSpinnerLine() { fmt.Print("\r\033[K") }
+// Raw writes a fragment to the configured output stream.
+func (p *Printer) Raw(text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, _ = fmt.Fprint(p.output, text)
+}
+
+// Diagnostic writes a fragment to the configured diagnostic stream.
+func (p *Printer) Diagnostic(text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, _ = fmt.Fprint(p.error, text)
+}
+
+func (p *Printer) clearSpinnerLine() { _, _ = fmt.Fprint(p.output, "\r\033[K") }
 
 func (p *Printer) renderFrame(frame string) {
-	fmt.Print("\r" + C(frame, Orange) + " " + C(p.message, Orange))
+	_, _ = fmt.Fprint(p.output, "\r"+C(frame, Orange)+" "+C(p.message, Orange))
 }
 
 // writeLine 输出一行，spinner 运行时先清行再恢复。
@@ -68,10 +104,10 @@ func (p *Printer) writeLine(text string) {
 
 func (p *Printer) writeLineLocked(text string) {
 	if p.running && p.stdoutEnabled() {
-		clearSpinnerLine()
+		p.clearSpinnerLine()
 	}
 	if p.stdoutEnabled() {
-		fmt.Fprintln(os.Stdout, text)
+		_, _ = fmt.Fprintln(p.output, text)
 	}
 	// TUI 侧必须收到无 ANSI 的纯文本，否则 lipgloss 宽度计算与叠色会乱。
 	p.emit(Event{Kind: EvLine, Text: stripANSI(text), Style: "dim"})
@@ -205,9 +241,9 @@ func (p *Printer) writeLineStdout(text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.running {
-		clearSpinnerLine()
+		p.clearSpinnerLine()
 	}
-	fmt.Fprintln(os.Stdout, text)
+	_, _ = fmt.Fprintln(p.output, text)
 	if p.running {
 		p.renderFrame("⠋")
 	}
@@ -290,7 +326,7 @@ func (p *Printer) PromptApply(message string) bool {
 		return p.hooks.Confirm(message)
 	}
 	for {
-		fmt.Printf("%s%s [y/n]: %s", Yellow, message, Reset)
+		_, _ = fmt.Fprintf(p.output, "%s%s [y/n]: %s", Yellow, message, Reset)
 		line, err := p.stdin.ReadString('\n')
 		if err != nil {
 			return false
@@ -301,7 +337,7 @@ func (p *Printer) PromptApply(message string) bool {
 		case "n", "no":
 			return false
 		default:
-			fmt.Println("input y or n")
+			_, _ = fmt.Fprintln(p.output, "input y or n")
 		}
 	}
 }
@@ -366,7 +402,7 @@ func (p *Printer) EndSpinner() {
 
 	<-done
 	p.mu.Lock()
-	clearSpinnerLine()
-	fmt.Fprintln(os.Stdout) // 换行，避免后续输出与 spinner 行重叠
+	p.clearSpinnerLine()
+	_, _ = fmt.Fprintln(p.output) // 换行，避免后续输出与 spinner 行重叠
 	p.mu.Unlock()
 }

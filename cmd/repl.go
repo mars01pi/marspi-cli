@@ -256,7 +256,7 @@ func (m *replModel) resizeViewport() {
 	m.vp.Height = vpH
 }
 
-func (a *App) runTUI(active *runtime.Session) error {
+func (a *App) runTUI(parent context.Context, active *runtime.Session) error {
 	mode := a.provider.Model()
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
@@ -266,7 +266,7 @@ func (a *App) runTUI(active *runtime.Session) error {
 		header += " · debug"
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	model := newReplModel(ctx, active, header)
 	a.console.SetHooks(&ui.Hooks{
 		Silent: true, OnEvent: model.post,
@@ -287,7 +287,7 @@ func (a *App) runTUI(active *runtime.Session) error {
 	}
 	defer active.Close()
 	defer cancel()
-	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithInput(a.input), tea.WithOutput(a.output), tea.WithContext(ctx))
 	_, err := program.Run()
 	return err
 }

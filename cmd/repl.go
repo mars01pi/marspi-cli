@@ -17,6 +17,7 @@ import (
 	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/runtime"
+	"github.com/mars/marspi-cli/internal/toolresult"
 	"github.com/mars/marspi-cli/internal/ui"
 	"github.com/mars/marspi-core/logx"
 )
@@ -626,11 +627,8 @@ func (m *replModel) renderToolDone(ev ui.Event) {
 		fallback += "  " + truncateRunes(p, 72)
 	}
 
-	switch {
-	case ev.ToolDenied:
-		m.upgradeOrAppendTool(ev, "tool-fail", "✗ "+fallback)
-		m.appendHist("warning", i18n.T("tool.denied"))
-	case ev.ToolOK:
+	switch ev.ToolStatus {
+	case toolresult.Completed:
 		// 成功：一行 ✓ name preview，不展开结果（对齐 Cursor 默认折叠）
 		m.upgradeOrAppendTool(ev, "tool-ok", "✓ "+fallback)
 		if replToolOKPreviewMax > 0 {
@@ -648,6 +646,10 @@ func (m *replModel) renderToolDone(ev ui.Event) {
 		}
 	default:
 		m.upgradeOrAppendTool(ev, "tool-fail", "✗ "+fallback)
+		switch ev.ToolStatus {
+		case toolresult.Denied, toolresult.Canceled, toolresult.Timeout:
+			m.appendHist("warning", i18n.T("tool."+ev.ToolStatus))
+		}
 		show := ev.ToolResultLines
 		if len(show) > replToolFailPreview {
 			show = show[:replToolFailPreview]

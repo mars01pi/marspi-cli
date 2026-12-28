@@ -96,8 +96,7 @@ func RenderAgentEvent(post func(Event), ev events.Event) {
 			Kind:            EvToolDone,
 			ToolName:        ev.ToolName,
 			ToolPreview:     ev.ToolPreview,
-			ToolOK:          ev.ToolOK,
-			ToolDenied:      ev.ToolDenied,
+			ToolStatus:      ev.Status,
 			ToolResultLines: ev.ToolResultLines,
 		})
 	case agent.EventWarn:

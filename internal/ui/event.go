@@ -44,7 +44,6 @@ type Event struct {
 	// 工具事件（EvToolStart / EvToolDone）
 	ToolName        string
 	ToolPreview     string // 参数摘要（单行）
-	ToolOK          bool
-	ToolDenied      bool
+	ToolStatus      string
 	ToolResultLines []string
 }

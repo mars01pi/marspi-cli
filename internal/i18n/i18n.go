@@ -9,6 +9,8 @@ var dict = map[string]pair{
 	"tool.result.ok":                {"成功应用", "Applied successfully"},
 	"tool.result.fail":              {"执行失败", "Execution failed"},
 	"tool.denied":                   {"已拒绝", "Denied by user"},
+	"tool.canceled":                 {"已取消", "Canceled"},
+	"tool.timeout":                  {"执行超时", "Timed out"},
 	"llm.thinking":                  {"思考中", "Thinking"},
 	"llm.thinking.done":             {"思考完成 · %d 行", "Thought · %d lines"},
 	"llm.thinking.done_empty":       {"思考完成", "Thought"},

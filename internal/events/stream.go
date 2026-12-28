@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mars/marspi-cli/internal/toolresult"
 	"github.com/mars/marspi-core/agent"
 )
 
@@ -25,6 +26,7 @@ type Event struct {
 	MessageID string
 	Fragment  string
 	Status    string
+	ExitCode  *int // Set only for a normal shell exit, including zero.
 }
 
 type Handler func(Event)
@@ -114,7 +116,7 @@ func (stream *Stream) nextID() string {
 	return fmt.Sprintf("%s-%08d", stream.taskID, stream.sequence)
 }
 
-func (stream *Stream) Accept(raw agent.Event) {
+func (stream *Stream) Accept(ctx context.Context, raw agent.Event) {
 	stream.dispatch.Lock()
 	defer stream.dispatch.Unlock()
 	if stream.turns == nil {
@@ -140,6 +142,8 @@ func (stream *Stream) Accept(raw agent.Event) {
 	}
 	event.TurnID = current.id
 	switch raw.Type {
+	case agent.EventToolEnd:
+		event.Status, event.ExitCode = toolresult.FromEvent(raw, ctx.Err())
 	case agent.EventMessageStart, agent.EventMessageDelta, agent.EventMessageEnd:
 		if raw.Type == agent.EventMessageStart || current.message == "" {
 			current.message = stream.nextID()

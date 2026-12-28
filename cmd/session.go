@@ -17,7 +17,7 @@ func resolveSessionPath(cfg *config.Config, id string) (string, error) {
 	return sessionstore.NewStore(cfg.SessionDir).Path(id)
 }
 
-func sessionCommand(cfg *config.Config, code *int, permission *string) *cobra.Command {
+func sessionCommand(cfg *config.Config, code *int, permission *string, input io.Reader, output, errorOutput io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "session",
 		Short: "Manage interactive sessions",
@@ -50,7 +50,7 @@ func sessionCommand(cfg *config.Config, code *int, permission *string) *cobra.Co
 				return err
 			}
 			*code = 1
-			if err := NewApp(cfg).RunSession(path); err != nil {
+			if err := NewAppWithIO(cfg, input, output, errorOutput).RunSessionContext(command.Context(), path); err != nil {
 				return err
 			}
 			*code = 0
@@ -60,7 +60,7 @@ func sessionCommand(cfg *config.Config, code *int, permission *string) *cobra.Co
 	return command
 }
 
-func resumeCommand(cfg *config.Config, code *int, permission *string) *cobra.Command {
+func resumeCommand(cfg *config.Config, code *int, permission *string, input io.Reader, output, errorOutput io.Writer) *cobra.Command {
 	return &cobra.Command{
 		Use:   "resume <session-id>",
 		Short: "Resume an interactive session",
@@ -74,7 +74,7 @@ func resumeCommand(cfg *config.Config, code *int, permission *string) *cobra.Com
 				return err
 			}
 			*code = 1
-			if err := NewApp(cfg).RunSession(path); err != nil {
+			if err := NewAppWithIO(cfg, input, output, errorOutput).RunSessionContext(command.Context(), path); err != nil {
 				return err
 			}
 			*code = 0

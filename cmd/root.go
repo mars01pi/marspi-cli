@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,8 @@ var ErrConfig = errors.New("configuration incomplete")
 type App struct {
 	cfg      *config.Config
 	console  *ui.Printer
+	input    io.Reader
+	output   io.Writer
 	provider llm.Provider
 	routed   *routing.RoutedProvider
 	registry *tool.Registry
@@ -44,10 +47,25 @@ type App struct {
 
 // NewApp 依据配置装配 App。
 func NewApp(cfg *config.Config) *App {
-	return newApp(cfg, ui.NewPrinter(), nil, false)
+	return NewAppWithIO(cfg, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// NewAppWithIO 依据配置装配使用指定输入输出流的 App。
+func NewAppWithIO(cfg *config.Config, input io.Reader, output, errorOutput io.Writer) *App {
+	if input == nil {
+		input = os.Stdin
+	}
+	if output == nil {
+		output = os.Stdout
+	}
+	return newAppWithIO(cfg, ui.NewPrinterWithStreams(input, output, errorOutput), nil, false, input, output)
 }
 
 func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root, nonInteractive bool) *App {
+	return newAppWithIO(cfg, console, readOnlyRoot, nonInteractive, os.Stdin, os.Stdout)
+}
+
+func newAppWithIO(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root, nonInteractive bool, input io.Reader, output io.Writer) *App {
 	i18n.SetLang(cfg.Lang)
 
 	var registry *tool.Registry
@@ -130,7 +148,7 @@ func newApp(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root, nonI
 	}
 
 	return &App{
-		cfg: cfg, console: console, provider: provider, routed: routed, registry: registry, source: source,
+		cfg: cfg, console: console, input: input, output: output, provider: provider, routed: routed, registry: registry, source: source,
 		prompt: sys, runner: runner,
 	}
 }
@@ -142,6 +160,14 @@ func (a *App) Run() error {
 
 // RunSession starts an interactive frontend for the supplied session file.
 func (a *App) RunSession(path string) error {
+	return a.RunSessionContext(context.Background(), path)
+}
+
+// RunSessionContext starts an interactive frontend with a caller-owned context.
+func (a *App) RunSessionContext(ctx context.Context, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer func() { _ = a.Close() }()
 
 	if err := a.cfg.Initialize(); err != nil {
@@ -162,10 +188,15 @@ func (a *App) RunSession(path string) error {
 		return err
 	}
 
-	if os.Getenv("MARS_PLAIN") == "1" || !isatty.IsTerminal(os.Stdin.Fd()) {
-		return a.runPlain(active)
+	if os.Getenv("MARS_PLAIN") == "1" || !isTerminalInput(a.input) {
+		return a.runPlain(ctx, active)
 	}
-	return a.runTUI(active)
+	return a.runTUI(ctx, active)
+}
+
+func isTerminalInput(input io.Reader) bool {
+	file, ok := input.(*os.File)
+	return ok && isatty.IsTerminal(file.Fd())
 }
 
 func (a *App) Close() error {
@@ -182,13 +213,13 @@ func (a *App) Close() error {
 }
 
 // runPlain 使用单行 bufio REPL（管道或非 TTY 时）。
-func (a *App) runPlain(active *runtime.Session) error {
+func (a *App) runPlain(ctx context.Context, active *runtime.Session) error {
 	defer active.Close()
 	mode := a.provider.Model()
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
 	}
-	fmt.Printf("%sMarspi Cli v%s%s | %s%s | %s%s\n\n",
+	_, _ = fmt.Fprintf(a.output, "%sMarspi Cli v%s%s | %s%s | %s%s\n\n",
 		ui.Bold, config.Version, ui.Reset, ui.Dim, mode, a.cfg.ProjectRoot, ui.Reset)
 	if logx.Enabled() {
 		a.console.Text("debug logging enabled (MARS_DEBUG=1)")
@@ -199,8 +230,11 @@ func (a *App) runPlain(active *runtime.Session) error {
 	defer unsubEvents()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		a.console.Separator()
-		fmt.Printf("%s%s❯%s ", ui.Bold, ui.Blue, ui.Reset)
+		_, _ = fmt.Fprintf(a.output, "%s%s❯%s ", ui.Bold, ui.Blue, ui.Reset)
 		line, err := a.console.ReadLine()
 		if err != nil && len(line) == 0 {
 			break // EOF / Ctrl-D
@@ -213,7 +247,7 @@ func (a *App) runPlain(active *runtime.Session) error {
 		if runtime.IsQuit(userInput) {
 			return nil
 		}
-		done, err := active.Submit(context.Background(), userInput)
+		done, err := active.Submit(ctx, userInput)
 		if err != nil {
 			return err
 		}

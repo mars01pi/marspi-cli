@@ -1,6 +1,26 @@
 package tools
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidateFilePathAllowsNewFileUnderSymlinkedRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(filepath.Dir(root), "alias-"+filepath.Base(root))
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	defer os.Remove(alias)
+	path := filepath.Join(alias, "new.txt")
+	if got := validateFilePath(root, path); got != "" {
+		t.Fatalf("new file was rejected: %s", got)
+	}
+}
 
 func TestCheckCommandSafety(t *testing.T) {
 	tests := []struct {

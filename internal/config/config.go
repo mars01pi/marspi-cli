@@ -28,6 +28,7 @@ type Config struct {
 	Stream     bool   // MARS_STREAM: 1/on 启用 SSE 流式（默认开）
 	SearchKey  string // MARS_SEARCH_API_KEY，web_search 用
 	MCPEnabled bool   // MARS_MCP: on/off，开启 MCP 工具加载
+	Permission string // MARS_PERMISSION: legacy | read-only | workspace-write | full-access
 
 	RAGURL    string // MARS_RAG_URL，知识库检索 HTTP 端点
 	RAGAPIKey string // MARS_RAG_API_KEY，可选 Bearer
@@ -92,6 +93,7 @@ func Load() *Config {
 		Stream:     envBool("MARS_STREAM", true),
 		SearchKey:  os.Getenv("MARS_SEARCH_API_KEY"),
 		MCPEnabled: envBool("MARS_MCP", true),
+		Permission: strings.ToLower(strings.TrimSpace(env("MARS_PERMISSION", "legacy"))),
 
 		RAGURL:    strings.TrimSpace(os.Getenv("MARS_RAG_URL")),
 		RAGAPIKey: strings.TrimSpace(os.Getenv("MARS_RAG_API_KEY")),

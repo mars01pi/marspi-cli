@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,8 +15,8 @@ import (
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/i18n"
+	"github.com/mars/marspi-cli/internal/runtime"
 	"github.com/mars/marspi-cli/internal/ui"
-	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/logx"
 )
 
@@ -59,11 +60,6 @@ const replConfirmPanelRows = 4
 var replSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type agentEventMsg struct{ ev ui.Event }
-type agentDoneMsg struct{}
-type confirmRequestMsg struct {
-	message string
-	resp    chan bool
-}
 type tickMsg time.Time
 
 type histItem struct {
@@ -83,12 +79,9 @@ type liveStream struct {
 }
 
 type replModel struct {
-	app          *App
-	program      *tea.Program
-	ctx          *agentctx.Manager
-	ctxFile      string
-	systemPrompt string
-	header       string
+	ctx     context.Context
+	session *runtime.Session
+	header  string
 
 	vp        viewport.Model
 	ta        textarea.Model
@@ -100,14 +93,11 @@ type replModel struct {
 	eventCh    chan ui.Event
 	autoScroll bool
 
-	running     bool
-	spinIdx     int
-	spinText    string
-	agentCancel context.CancelFunc
-	confirmIn   chan confirmRequestMsg
-
-	confirmMsg  string
-	confirmResp chan bool
+	running    bool
+	spinIdx    int
+	spinText   string
+	confirmMsg string
+	confirmID  uint64
 
 	statusBar string
 	quitting  bool
@@ -115,7 +105,7 @@ type replModel struct {
 	streamDirty bool // 流式块文本变更，待刷新 viewport
 }
 
-func newReplModel(a *App, ctx *agentctx.Manager, ctxFile, systemPrompt, header string) *replModel {
+func newReplModel(ctx context.Context, active *runtime.Session, header string) *replModel {
 	ta := textarea.New()
 	ta.Placeholder = "Message…  Enter send · Shift+Enter newline"
 	ta.Focus()
@@ -133,8 +123,8 @@ func newReplModel(a *App, ctx *agentctx.Manager, ctxFile, systemPrompt, header s
 	vp.SetContent("")
 
 	return &replModel{
-		app: a, ctx: ctx, ctxFile: ctxFile, systemPrompt: systemPrompt, header: header,
-		vp: vp, ta: ta, confirmIn: make(chan confirmRequestMsg),
+		ctx: ctx, session: active, header: header,
+		vp: vp, ta: ta,
 		eventCh: make(chan ui.Event, 4096), autoScroll: true, live: map[string]*liveStream{},
 		statusBar: replHelpHint,
 	}
@@ -159,25 +149,25 @@ func (m *replModel) adjustInputHeight() {
 	m.resizeViewport()
 }
 
-func (m *replModel) inConfirm() bool { return m.confirmResp != nil }
+func (m *replModel) inConfirm() bool { return m.confirmID != 0 }
 
-func (m *replModel) beginConfirm(message string, resp chan bool) {
+func (m *replModel) beginConfirm(message string, id uint64) {
 	m.confirmMsg = message
-	m.confirmResp = resp
+	m.confirmID = id
 	m.ta.Reset()
 	m.ta.SetHeight(replInputMinRows)
 	m.ta.SetWidth(m.width - 4)
 	m.ta.Prompt = "? "
 	m.ta.Placeholder = "y or n"
 	m.ta.Focus()
-	m.statusBar = "Confirm · Y/Enter allow · N/Esc deny"
+	m.statusBar = "Confirm · Y allow · N/Esc deny · Ctrl+C cancel"
 	m.pushHist("confirm", message)
 	m.resizeViewport()
 }
 
 func (m *replModel) endConfirm(restoreStatus bool) {
 	m.confirmMsg = ""
-	m.confirmResp = nil
+	m.confirmID = 0
 	m.ta.Reset()
 	m.ta.SetHeight(replInputMinRows)
 	m.ta.Prompt = "❯ "
@@ -185,7 +175,7 @@ func (m *replModel) endConfirm(restoreStatus bool) {
 	m.ta.Focus()
 	if restoreStatus {
 		if m.running {
-			m.statusBar = "Agent running — Esc or /stop to cancel"
+			m.statusBar = "Running — Esc or Ctrl+C to cancel"
 		} else {
 			m.statusBar = replHelpHint
 		}
@@ -262,7 +252,7 @@ func (m *replModel) resizeViewport() {
 	m.vp.Height = vpH
 }
 
-func (a *App) runTUI(ctx *agentctx.Manager, ctxFile, systemPrompt string) error {
+func (a *App) runTUI(active *runtime.Session) error {
 	mode := a.provider.Model()
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
@@ -272,63 +262,47 @@ func (a *App) runTUI(ctx *agentctx.Manager, ctxFile, systemPrompt string) error 
 		header += " · debug"
 	}
 
-	m := newReplModel(a, ctx, ctxFile, systemPrompt, header)
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
-	m.program = p
-	m.installUIHooks()
-
+	ctx, cancel := context.WithCancel(context.Background())
+	model := newReplModel(ctx, active, header)
+	a.console.SetHooks(&ui.Hooks{
+		Silent: true, OnEvent: model.post,
+		Confirm: func(message string) bool {
+			return active.Confirm(message, func(id uint64, text string) {
+				model.post(ui.Event{Kind: ui.EvConfirm, ApprovalID: id, Text: text})
+			})
+		},
+	})
+	defer a.console.SetHooks(nil)
+	unsubscribe := active.Subscribe(agentTUIHandler(model.post))
+	defer unsubscribe()
 	if logx.Enabled() {
-		ch := m.eventCh
-		logx.SetSink(func(msg string) {
-			ch <- ui.Event{Kind: ui.EvLine, Text: msg, Style: "debug"}
+		logx.SetSink(func(message string) {
+			model.post(ui.Event{Kind: ui.EvLine, Text: message, Style: "debug"})
 		})
 		defer logx.SetSink(nil)
 	}
-
-	// 将 agent 线程里的确认请求转发到 Bubble Tea 主循环。
-	go func() {
-		for req := range m.confirmIn {
-			p.Send(req)
-		}
-	}()
-
-	_, err := p.Run()
-	a.console.SetHooks(nil)
+	defer active.Close()
+	defer cancel()
+	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	_, err := program.Run()
 	return err
 }
 
-func (m *replModel) uiHooks() *ui.Hooks {
-	confirmIn := m.confirmIn
-	ch := m.eventCh
-	return &ui.Hooks{
-		Silent: true,
-		OnEvent: func(ev ui.Event) {
-			ch <- ev
-		},
-		Confirm: func(message string) bool {
-			resp := make(chan bool, 1)
-			confirmIn <- confirmRequestMsg{message: message, resp: resp}
-			return <-resp
-		},
+func (m *replModel) post(event ui.Event) {
+	select {
+	case m.eventCh <- event:
+	case <-m.ctx.Done():
 	}
 }
 
-func (m *replModel) installUIHooks() {
-	m.app.console.SetHooks(m.uiHooks())
-}
-
-func (m *replModel) agentHooks() *ui.Hooks {
-	return m.uiHooks()
-}
-
 func (m *replModel) listenEvents() tea.Cmd {
-	ch := m.eventCh
 	return func() tea.Msg {
-		ev, ok := <-ch
-		if !ok {
-			return agentDoneMsg{}
+		select {
+		case event := <-m.eventCh:
+			return agentEventMsg{event}
+		case <-m.ctx.Done():
+			return nil
 		}
-		return agentEventMsg{ev}
 	}
 }
 
@@ -585,6 +559,13 @@ func (m *replModel) drainAgentEvents(first ui.Event) tea.Cmd {
 
 func (m *replModel) renderEvent(ev ui.Event) {
 	switch ev.Kind {
+	case ui.EvDone:
+		if ev.Text != "" {
+			m.appendHist("error", ev.Text)
+		}
+		m.finishAgent()
+	case ui.EvConfirm:
+		m.beginConfirm(ev.Text, ev.ApprovalID)
 	case ui.EvSection:
 		m.appendHist("section", ev.Title)
 		m.streamDirty = true
@@ -715,149 +696,6 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-func (m *replModel) startAgent(userInput string) tea.Cmd {
-	m.running = true
-	m.spinText = "Running…"
-	m.statusBar = "Agent running — Esc or /stop to cancel"
-	m.pushUserInput(userInput)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.agentCancel = cancel
-
-	unsubAgent := m.app.runner.Events.Subscribe(agentTUIHandler(m.eventCh))
-	m.app.console.SetHooks(m.agentHooks())
-
-	normal := userInput + ", Current date: " + nowStr()
-	if m.app.routed != nil {
-		m.app.routed.Route(userInput, m.ctx.ToolFingerprint(10))
-	}
-
-	go func() {
-		defer unsubAgent()
-		defer cancel()
-		if err := m.app.runSession(ctx, m.ctx, m.ctxFile, normal); err != nil && err != context.Canceled {
-			m.app.console.Error(err.Error())
-		}
-		if m.program != nil {
-			m.program.Send(agentDoneMsg{})
-		}
-	}()
-
-	// Init/drain 已持有唯一 listenEvents，勿再叠一层。
-	return nil
-}
-
-func (m *replModel) startLoop(input, goal string) (tea.Model, tea.Cmd) {
-	m.running = true
-	m.spinText = "Loop…"
-	m.statusBar = "Loop running — Esc or /stop to cancel"
-	m.pushHist("success", "🎯 Loop: "+goal)
-	m.pushUserInput(input)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.agentCancel = cancel
-
-	unsubAgent := m.app.runner.Events.Subscribe(agentTUIHandler(m.eventCh))
-	m.app.console.SetHooks(m.uiHooks())
-
-	go func() {
-		defer unsubAgent()
-		defer cancel()
-		m.app.runLoopEngine(ctx, goal, 5)
-		if m.program != nil {
-			m.program.Send(agentDoneMsg{})
-		}
-	}()
-
-	return m, nil
-}
-
-func (m *replModel) startGraphLoop(input, goal string) (tea.Model, tea.Cmd) {
-	m.running = true
-	m.spinText = "Graph Loop…"
-	m.statusBar = "Graph loop running — Esc or /stop to cancel"
-	m.pushHist("success", "🎯 Graph Loop: "+goal)
-	m.pushUserInput(input)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.agentCancel = cancel
-
-	unsubAgent := m.app.runner.Events.Subscribe(agentTUIHandler(m.eventCh))
-	m.app.console.SetHooks(m.uiHooks())
-
-	go func() {
-		defer unsubAgent()
-		m.app.runGraphLoopEngine(ctx, goal, 5)
-		if m.program != nil {
-			m.program.Send(agentDoneMsg{})
-		}
-	}()
-
-	return m, nil
-}
-
-func (m *replModel) startDevFlow(input string, req devflowRequest) (tea.Model, tea.Cmd) {
-	m.running = true
-	m.spinText = "DevFlow…"
-	m.statusBar = "DevFlow running — Esc or /stop to cancel"
-	switch {
-	case req.List:
-		m.pushHist("success", "🎯 DevFlow checkpoints")
-	case req.ResumeThreadID != "":
-		m.pushHist("success", "🎯 DevFlow resume: "+req.ResumeThreadID)
-	default:
-		m.pushHist("success", "🎯 DevFlow: "+req.Goal)
-	}
-	m.pushUserInput(input)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.agentCancel = cancel
-
-	unsubAgent := m.app.runner.Events.Subscribe(agentTUIHandler(m.eventCh))
-	m.app.console.SetHooks(m.uiHooks())
-
-	go func() {
-		defer unsubAgent()
-		m.app.runDevFlowEngine(ctx, req)
-		if m.program != nil {
-			m.program.Send(agentDoneMsg{})
-		}
-	}()
-
-	return m, nil
-}
-
-func (m *replModel) startSupervise(input string, req superviseRequest) (tea.Model, tea.Cmd) {
-	m.running = true
-	m.spinText = "Supervise…"
-	m.statusBar = "Supervisor running — Esc or /stop to cancel"
-	switch {
-	case req.List:
-		m.pushHist("success", "🎯 Supervise checkpoints")
-	case req.ResumeThreadID != "":
-		m.pushHist("success", "🎯 Supervise resume: "+req.ResumeThreadID)
-	default:
-		m.pushHist("success", "🎯 Supervise: "+req.Goal)
-	}
-	m.pushUserInput(input)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.agentCancel = cancel
-
-	unsubAgent := m.app.runner.Events.Subscribe(agentTUIHandler(m.eventCh))
-	m.app.console.SetHooks(m.uiHooks())
-
-	go func() {
-		defer unsubAgent()
-		m.app.runSupervisorEngine(ctx, req, 8)
-		if m.program != nil {
-			m.program.Send(agentDoneMsg{})
-		}
-	}()
-
-	return m, nil
-}
-
 func (m *replModel) flushAllLiveStreams() {
 	for _, id := range m.sortedLiveIDs() {
 		ls := m.live[id]
@@ -882,26 +720,22 @@ func (m *replModel) flushAllLiveStreams() {
 	m.rebuildViewport()
 }
 
-func (m *replModel) cancelAgent() {
-	if m.agentCancel != nil {
-		m.agentCancel()
-	}
-}
-
 func (m *replModel) finishAgent() {
 	m.running = false
 	m.spinText = ""
-	m.agentCancel = nil
+	if m.inConfirm() {
+		m.endConfirm(false)
+	}
 	m.flushAllLiveStreams()
 	// 保留最后一轮 token 状态，比立刻盖回 help hint 更有用。
 	if !strings.HasPrefix(m.statusBar, "round ") {
 		m.statusBar = replHelpHint
 	}
-	m.installUIHooks()
+
 }
 
 func (m *replModel) submit() (tea.Model, tea.Cmd) {
-	if m.confirmResp != nil {
+	if m.confirmID != 0 {
 		return m.handleConfirmSubmit()
 	}
 	input := strings.TrimSpace(m.ta.Value())
@@ -912,57 +746,37 @@ func (m *replModel) submit() (tea.Model, tea.Cmd) {
 	m.ta.SetHeight(replInputMinRows)
 	m.resizeViewport()
 
-	if m.running && (input == "/stop" || input == "/s") {
-		m.pushUserInput(input)
-		m.cancelAgent()
-		m.pushHist("warning", "Stopping…")
-		return m, nil
-	}
-	if m.running {
-		m.pushUserInput(input)
-		m.pushHist("warning", "Agent is running — Esc or /stop to cancel")
-		return m, nil
-	}
-
-	if input == "/stop" || input == "/s" {
-		m.pushUserInput(input)
-		m.pushHist("warning", "No task running.")
-		return m, nil
-	}
-
-	if req, ok := parseDevflowRequest(input); ok {
-		return m.startDevFlow(input, req)
-	}
-	if req, ok := parseSuperviseRequest(input); ok {
-		return m.startSupervise(input, req)
-	}
-	if goal, ok := parseGraphLoopGoal(input); ok {
-		return m.startGraphLoop(input, goal)
-	}
-	if goal, ok := parseLoopGoal(input); ok {
-		return m.startLoop(input, goal)
-	}
-
-	handled, quit := m.app.handleCommand(input, m.ctx, m.ctxFile, m.systemPrompt)
-	if quit {
-		m.pushUserInput(input)
+	if runtime.IsQuit(input) {
 		m.quitting = true
 		return m, tea.Quit
 	}
-	if handled {
-		m.pushUserInput(input)
+	m.pushUserInput(input)
+	done, err := m.session.Submit(m.ctx, input)
+	if err != nil {
+		m.pushHist("error", err.Error())
 		return m, nil
 	}
-
-	logx.Debugf("user input: %q", input)
-	return m, m.startAgent(input)
+	m.running = true
+	m.spinText = "Running…"
+	m.statusBar = "Running — Esc or Ctrl+C to cancel"
+	return m, func() tea.Msg {
+		outcome := <-done
+		event := ui.Event{Kind: ui.EvDone}
+		if outcome.Err != nil && !errors.Is(outcome.Err, context.Canceled) {
+			event.Text = outcome.Err.Error()
+		}
+		m.post(event)
+		return nil
+	}
 }
 
 func (m *replModel) answerConfirm(yes bool) (tea.Model, tea.Cmd) {
-	if m.confirmResp != nil {
-		resp := m.confirmResp
+	if m.confirmID != 0 {
+		accepted := m.session.Approve(m.confirmID, yes)
 		m.endConfirm(true)
-		resp <- yes
+		if !accepted {
+			return m, nil
+		}
 		if yes {
 			m.pushHist("success", "Confirmed")
 		} else {
@@ -1017,16 +831,8 @@ func (m *replModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshStreamViewport()
 		return m, m.tickCmd()
 
-	case confirmRequestMsg:
-		m.beginConfirm(msg.message, msg.resp)
-		return m, nil
-
 	case agentEventMsg:
 		return m, m.drainAgentEvents(msg.ev)
-
-	case agentDoneMsg:
-		m.finishAgent()
-		return m, nil
 
 	case tea.MouseMsg:
 		if msg.Type == tea.MouseWheelUp {
@@ -1037,8 +843,12 @@ func (m *replModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyMsg:
-		if m.confirmResp != nil {
+		if m.confirmID != 0 {
 			switch strings.ToLower(msg.String()) {
+			case "ctrl+c":
+				m.session.Cancel()
+				m.endConfirm(true)
+				return m, nil
 			case "y":
 				return m.answerConfirm(true)
 			case "n":
@@ -1068,11 +878,19 @@ func (m *replModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.running {
 			switch msg.String() {
 			case "esc", "ctrl+c":
-				m.cancelAgent()
+				m.session.Cancel()
 				m.pushHist("warning", "Stopping…")
 				return m, nil
+			case "enter":
+				if runtime.IsStop(strings.TrimSpace(m.ta.Value())) {
+					m.session.Cancel()
+					m.ta.Reset()
+					m.pushHist("warning", "Stopping…")
+				} else {
+					m.statusBar = "Task running — Esc or /stop to cancel"
+				}
+				return m, nil
 			}
-			return m, nil
 		}
 
 		switch msg.String() {

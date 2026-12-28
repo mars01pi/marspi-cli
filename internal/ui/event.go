@@ -5,6 +5,8 @@ type EventKind int
 
 const (
 	EvSection EventKind = iota
+	EvConfirm
+	EvDone
 	EvLine
 	EvError
 	EvSuccess
@@ -19,10 +21,11 @@ const (
 
 // Event 供 Printer 向 Bubble Tea 等上层 UI 推送结构化输出。
 type Event struct {
-	Kind  EventKind
-	Title string
-	Text  string
-	Style string // thinking | output | tool | dim | user | ...
+	Kind       EventKind
+	ApprovalID uint64
+	Title      string
+	Text       string
+	Style      string // thinking | output | tool | dim | user | ...
 
 	StreamID string // 流式块 ID（如 "2-reasoning"）
 

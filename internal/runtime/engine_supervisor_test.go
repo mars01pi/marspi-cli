@@ -1,14 +1,14 @@
-package cmd
+package runtime
 
 import "testing"
 
 func TestParseSuperviseRequest(t *testing.T) {
 	tests := []struct {
-		in      string
-		ok      bool
-		goal    string
-		resume  string
-		list    bool
+		in     string
+		ok     bool
+		goal   string
+		resume string
+		list   bool
 	}{
 		{"/sv", false, "", "", false},
 		{"/sv fix the bug", true, "fix the bug", "", false},

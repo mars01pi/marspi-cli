@@ -280,6 +280,10 @@ func (p *Printer) CompactStatus(before, after, maxCtx int, strategy string) {
 	p.writeLine("  " + C("context", Grey) + " " + C(fmt.Sprintf("%d%%", percent), pctColor(percent)))
 }
 
+func (p *Printer) ReadLine() (string, error) {
+	return p.stdin.ReadString('\n')
+}
+
 // PromptApply 询问用户 y/n 确认，返回是否同意。
 func (p *Printer) PromptApply(message string) bool {
 	if p.hooks != nil && p.hooks.Confirm != nil {

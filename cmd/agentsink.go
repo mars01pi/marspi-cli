@@ -6,9 +6,9 @@ import (
 )
 
 // agentTUIHandler 订阅 agent.Events 并转发到 Bubble Tea event channel。
-func agentTUIHandler(ch chan<- ui.Event) agent.Handler {
+func agentTUIHandler(send func(ui.Event)) agent.Handler {
 	return func(ev agent.Event) {
-		ui.RenderAgentEvent(ch, mapAgentEvent(ev))
+		ui.RenderAgentEvent(send, mapAgentEvent(ev))
 	}
 }
 

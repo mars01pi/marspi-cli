@@ -1,0 +1,152 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-core/agent"
+	"github.com/mars/marspi-core/agentctx"
+	"github.com/mars/marspi-core/console"
+)
+
+var (
+	ErrBusy   = errors.New("session is busy")
+	ErrClosed = errors.New("session is closed")
+)
+
+type Host interface {
+	console.Reporter
+	Success(string)
+	PromptApply(string) bool
+}
+
+type Router interface {
+	RouteContext(context.Context, string, string) error
+}
+
+type Options struct {
+	Config       *config.Config
+	Runner       *agent.Runner
+	Host         Host
+	Router       Router
+	Path         string
+	SystemPrompt string
+}
+
+type Outcome struct {
+	Result agent.RunResult
+	Err    error
+}
+
+type Session struct {
+	cfg          *config.Config
+	runner       *agent.Runner
+	console      Host
+	router       Router
+	path         string
+	systemPrompt string
+	history      *agentctx.Manager
+
+	mu         sync.Mutex
+	closed     bool
+	active     *task
+	approvalMu sync.Mutex
+	nextID     uint64
+	pending    *approval
+}
+
+type task struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func New(options Options) (*Session, error) {
+	if options.Runner == nil || options.Host == nil || options.Config == nil {
+		return nil, errors.New("runtime requires a runner, host and configuration")
+	}
+	session := &Session{
+		cfg: options.Config, runner: options.Runner, console: options.Host,
+		router: options.Router, path: options.Path, systemPrompt: options.SystemPrompt,
+	}
+	if session.runner.Events == nil {
+		session.runner.Events = agent.NewEmitter()
+	}
+	history, err := session.newSession(options.Path, options.SystemPrompt)
+	if err != nil {
+		return nil, err
+	}
+	session.history = history
+	return session, nil
+}
+
+func (session *Session) Subscribe(handler agent.Handler) func() {
+	return session.runner.Events.Subscribe(handler)
+}
+
+func (session *Session) Submit(parent context.Context, input string) (<-chan Outcome, error) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.closed {
+		return nil, ErrClosed
+	}
+	if session.active != nil {
+		return nil, ErrBusy
+	}
+	ctx, cancel := context.WithCancel(parent)
+	current := &task{ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	session.active = current
+	result := make(chan Outcome, 1)
+	go func() {
+		outcome := session.execute(ctx, input)
+		cancel()
+		session.mu.Lock()
+		session.active = nil
+		close(current.done)
+		result <- outcome
+		close(result)
+		session.mu.Unlock()
+	}()
+	return result, nil
+}
+
+func (session *Session) execute(ctx context.Context, input string) Outcome {
+	if err := ctx.Err(); err != nil {
+		return Outcome{Err: err}
+	}
+	if handled, err := session.command(ctx, input); handled {
+		return Outcome{Err: err}
+	}
+	if session.router != nil {
+		if err := session.router.RouteContext(ctx, input, session.history.ToolFingerprint(10)); err != nil {
+			return Outcome{Err: err}
+		}
+	}
+	prompt := input + ", Current date: " + time.Now().Format("2006-01-02 15:04:05")
+	result, err := session.runSession(ctx, session.history, session.path, prompt)
+	return Outcome{Result: result, Err: err}
+}
+
+func (session *Session) Cancel() bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.active == nil {
+		return false
+	}
+	session.active.cancel()
+	return true
+}
+
+func (session *Session) Close() {
+	session.mu.Lock()
+	session.closed = true
+	active := session.active
+	session.mu.Unlock()
+	if active != nil {
+		active.cancel()
+		<-active.done
+	}
+}

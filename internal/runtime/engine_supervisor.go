@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 // Supervisor engine for star-topology multi-agent orchestration with HITL approval.
 import (
@@ -26,21 +26,19 @@ type superviseRequest struct {
 // 实验命令 /supervise /sv，与 /loop /loopg 并存。
 // 派发 coder 前会经 Confirm 审批（HITL）。
 // Checkpoints 落在 .marspicli/checkpoints.db，可用 /sv resume <threadID> 跨进程续跑。
-func (a *App) runSupervisorEngine(ctx context.Context, req superviseRequest, maxSteps int) {
+func (a *Session) runSupervisorEngine(ctx context.Context, req superviseRequest, maxSteps int) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	cp, dbPath, err := a.openSupervisorCheckpointer()
 	if err != nil {
-		a.console.Error("Checkpoint DB: " + err.Error())
-		return
+		return fmt.Errorf("Checkpoint DB: %w", err)
 	}
 	defer cp.Close()
 
 	if req.List {
-		a.listSupervisorCheckpoints(ctx, cp, dbPath)
-		return
+		return a.listSupervisorCheckpoints(ctx, cp, dbPath)
 	}
 
 	threadID := req.ResumeThreadID
@@ -54,10 +52,10 @@ func (a *App) runSupervisorEngine(ctx context.Context, req superviseRequest, max
 	cfg := orchestrator.SupervisorConfig{
 		Goal:                 req.Goal,
 		MaxSteps:             maxSteps,
-		SystemPrompt:         a.prompt.Assemble(),
+		SystemPrompt:         a.systemPrompt,
 		Model:                a.modelClient(),
-		Provider:             a.provider,
-		Registry:             a.registry,
+		Provider:             a.runner.Provider,
+		Registry:             a.runner.Registry,
 		Reporter:             a.console,
 		Events:               a.runner.Events,
 		MaxContext:           a.cfg.MaxContext,
@@ -85,32 +83,31 @@ func (a *App) runSupervisorEngine(ctx context.Context, req superviseRequest, max
 	if err != nil {
 		if ctx.Err() != nil {
 			a.console.Warning(fmt.Sprintf("Supervisor stopped (thread=%s). Resume with: /sv resume %s", threadID, threadID))
-			return
+			return err
 		}
 		if errors.Is(err, orchestrator.ErrApprovalDenied) {
 			a.console.Warning("Handoff denied — supervisor stopped.")
-			return
+			return err
 		}
-		a.console.Error("Supervisor error: " + err.Error())
-		return
+		return fmt.Errorf("Supervisor error: %w", err)
 	}
 	a.console.Success(fmt.Sprintf("Supervisor done (last=%s)", res.State.GetString("last_agent")))
 	if res.Message != "" {
 		a.console.Text(res.Message)
 	}
+	return nil
 }
 
-func (a *App) listSupervisorCheckpoints(ctx context.Context, cp *checkpoint.SQLite, dbPath string) {
+func (a *Session) listSupervisorCheckpoints(ctx context.Context, cp *checkpoint.SQLite, dbPath string) error {
 	// Esc cancel leaves interrupt=0 with a pending next node; HITL leaves interrupt=1.
 	list, err := cp.ListResumable(ctx)
 	if err != nil {
-		a.console.Error(err.Error())
-		return
+		return err
 	}
 	a.console.Text("db=" + dbPath)
 	if len(list) == 0 {
 		a.console.Text("No resumable supervisor threads.")
-		return
+		return nil
 	}
 	for _, m := range list {
 		kind := "mid-run"
@@ -120,9 +117,10 @@ func (a *App) listSupervisorCheckpoints(ctx context.Context, cp *checkpoint.SQLi
 		a.console.Text(fmt.Sprintf("- %s  node=%s step=%d (%s)  (/sv resume %s)",
 			m.ThreadID, m.Node, m.Step, kind, m.ThreadID))
 	}
+	return nil
 }
 
-func (a *App) openSupervisorCheckpointer() (*checkpoint.SQLite, string, error) {
+func (a *Session) openSupervisorCheckpointer() (*checkpoint.SQLite, string, error) {
 	path := filepath.Join(a.cfg.BasePersist, "checkpoints.db")
 	if env := strings.TrimSpace(os.Getenv("MARSPI_CHECKPOINT_DB")); env != "" {
 		path = env
@@ -137,23 +135,23 @@ func (a *App) openSupervisorCheckpointer() (*checkpoint.SQLite, string, error) {
 	return cp, path, nil
 }
 
-func supervisorDemoWorkers(a *App) []orchestrator.WorkerSpec {
+func supervisorDemoWorkers(a *Session) []orchestrator.WorkerSpec {
 	return []orchestrator.WorkerSpec{
 		{
 			ID:           "researcher",
 			Description:  "Read/search the codebase and gather facts; do not edit files",
-			SystemPrompt: a.prompt.Assemble() + "\nYou are the RESEARCHER. Prefer read/grep. Do not edit unless essential.",
+			SystemPrompt: a.systemPrompt + "\nYou are the RESEARCHER. Prefer read/grep. Do not edit unless essential.",
 			AllowTools:   []string{"read", "grep", "search", "bash", "attempt_completion"},
 		},
 		{
 			ID:           "coder",
 			Description:  "Implement code changes with edit/write tools",
-			SystemPrompt: a.prompt.Assemble() + "\nYou are the CODER. Implement the assigned task. Call attempt_completion when done.",
+			SystemPrompt: a.systemPrompt + "\nYou are the CODER. Implement the assigned task. Call attempt_completion when done.",
 		},
 		{
 			ID:           "writer",
 			Description:  "Draft summaries, docs, or final answers without heavy coding",
-			SystemPrompt: a.prompt.Assemble() + "\nYou are the WRITER. Produce a clear final answer or doc. Prefer read-only tools.",
+			SystemPrompt: a.systemPrompt + "\nYou are the WRITER. Produce a clear final answer or doc. Prefer read-only tools.",
 			AllowTools:   []string{"read", "grep", "search", "attempt_completion"},
 		},
 	}

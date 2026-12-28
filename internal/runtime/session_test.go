@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 import (
 	"context"
@@ -20,16 +20,14 @@ import (
 	"github.com/mars/marspi-core/tool"
 )
 
-func sessionTestApp(endpoint string) *App {
+func sessionTestApp(endpoint string) *Session {
 	provider := llm.NewProvider("test", endpoint, "test-key")
 	registry := tool.NewEmptyRegistry(nil)
 	printer := ui.NewPrinter()
 	printer.SetHooks(&ui.Hooks{Silent: true})
-	return &App{
-		cfg:      &config.Config{MaxContext: 100_000},
-		provider: provider,
-		registry: registry,
-		console:  printer,
+	return &Session{
+		cfg:     &config.Config{MaxContext: 100_000},
+		console: printer,
 		runner: &agent.Runner{
 			Provider: provider,
 			Registry: registry,
@@ -67,7 +65,7 @@ func TestRunSessionResumesHistoryAndClearsInjections(t *testing.T) {
 		t.Fatal(err)
 	}
 	history.InjectUser("temporary instructions")
-	if err := app.runSession(context.Background(), history, file.Path, "new question"); err != nil {
+	if _, err := app.runSession(context.Background(), history, file.Path, "new question"); err != nil {
 		t.Fatal(err)
 	}
 	first := <-requests
@@ -78,7 +76,7 @@ func TestRunSessionResumesHistoryAndClearsInjections(t *testing.T) {
 	if err != nil || resumed.Len() != 4 || resumed.Messages[3]["content"] != "answer" {
 		t.Fatalf("session not saved: history=%v err=%v", resumed, err)
 	}
-	if err := app.runSession(context.Background(), history, file.Path, "follow up"); err != nil {
+	if _, err := app.runSession(context.Background(), history, file.Path, "follow up"); err != nil {
 		t.Fatal(err)
 	}
 	for _, message := range <-requests {
@@ -109,7 +107,7 @@ func TestRunSessionSavesAfterInFlightCancellation(t *testing.T) {
 	runCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- app.runSession(runCtx, history, path, "interrupted question") }()
+	go func() { _, runErr := app.runSession(runCtx, history, path, "interrupted question"); done <- runErr }()
 	select {
 	case <-started:
 		cancel()
@@ -137,7 +135,7 @@ func TestRunSessionPreservesRunAndSaveErrors(t *testing.T) {
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err = app.runSession(runCtx, history, path, "question")
+	_, err = app.runSession(runCtx, history, path, "question")
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "save session") {
 		t.Fatalf("run or save failure lost: %v", err)
 	}
@@ -154,9 +152,10 @@ func TestNewSessionCommandPersistsResetAndBacksUpHistory(t *testing.T) {
 	if err := (session.File{Path: path}).Save(history.Messages); err != nil {
 		t.Fatal(err)
 	}
-	handled, quit := app.handleCommand("/new", history, path, "new rules")
-	if !handled || quit {
-		t.Fatalf("handled=%v quit=%v", handled, quit)
+	app.history, app.path, app.systemPrompt = history, path, "new rules"
+	handled, err := app.command(context.Background(), "/new")
+	if !handled || err != nil {
+		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 	resumed, err := app.newSession(path, "unused rules")
 	if err != nil || resumed.Len() != 1 || resumed.Messages[0]["content"] != "new rules" {
@@ -201,9 +200,10 @@ func testCompactCommand(t *testing.T, finishReason, expected string) {
 	if err := (session.File{Path: path}).Save(history.Messages); err != nil {
 		t.Fatal(err)
 	}
-	handled, quit := app.handleCommand("/compact", history, path, "rules")
-	if !handled || quit {
-		t.Fatalf("handled=%v quit=%v", handled, quit)
+	app.history, app.path, app.systemPrompt = history, path, "rules"
+	handled, err := app.command(context.Background(), "/compact")
+	if !handled || (err != nil) != (finishReason != "stop") {
+		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 	resumed, err := app.newSession(path, "unused rules")
 	if err != nil || resumed.Len() != 2 || resumed.Messages[1]["content"] != expected {

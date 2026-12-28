@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 
 // runLoopEngine 实现 3-agent 协作：Implementer + Verifier + Updater。
 // 对齐 mangopi 的 loop_engine。
-func (a *App) runLoopEngine(runCtx context.Context, goal string, maxIter int) {
-	systemPrompt := a.prompt.Assemble()
+func (a *Session) runLoopEngine(runCtx context.Context, goal string, maxIter int) error {
+	systemPrompt := a.systemPrompt
 	var loopFiles []string
 
 	newCtx := func(loopType string) (*agentctx.Manager, string, error) {
@@ -33,13 +33,12 @@ func (a *App) runLoopEngine(runCtx context.Context, goal string, maxIter int) {
 
 	implCtx, implFile, err := newCtx("implementer")
 	if err != nil {
-		a.console.Error(err.Error())
-		return
+		return err
 	}
 	loopFiles = append(loopFiles, implFile)
 
 	for iteration := 1; iteration <= maxIter; iteration++ {
-		if err := a.runSession(runCtx, implCtx, implFile, fmt.Sprintf(
+		if _, err := a.runSession(runCtx, implCtx, implFile, fmt.Sprintf(
 			"[Loop iter %d/%d]\n"+
 				"GOAL: %s\n\n"+
 				"You are the IMPLEMENTER. Design + write code.\n"+
@@ -52,18 +51,16 @@ func (a *App) runLoopEngine(runCtx context.Context, goal string, maxIter int) {
 				"7. Call `attempt_completion` tool when done.\n\n"+
 				"DO NOT run tests or verify your own code. That's the Verifier's job.",
 			iteration, maxIter, goal)); err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 		implFiles := changedFiles(implCtx)
 
 		verCtx, verFile, err := newCtx("verifier")
 		if err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 		loopFiles = append(loopFiles, verFile)
-		if err := a.runSession(runCtx, verCtx, verFile, fmt.Sprintf(
+		if _, err := a.runSession(runCtx, verCtx, verFile, fmt.Sprintf(
 			"[Verify iter %d]\n"+
 				"GOAL: %s\n"+
 				"Files changed by implementer: \n%s\n\n"+
@@ -80,23 +77,21 @@ func (a *App) runLoopEngine(runCtx context.Context, goal string, maxIter int) {
 				"   - 'VERIFY: PASS, ISSUES: <list>'\n\n"+
 				"Explain at architecture-level (module/flow), not function-level.",
 			iteration, goal, implFiles)); err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 
 		verifyResult := completionResult(verCtx)
 		if verifyResult != "" && strings.Contains(verifyResult, "VERIFY: PASS") {
 			a.console.Success(fmt.Sprintf("Loop succeeded at iter %d", iteration))
-			return
+			return nil
 		}
 
 		updCtx, updFile, err := newCtx("updater")
 		if err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 		loopFiles = append(loopFiles, updFile)
-		if err := a.runSession(runCtx, updCtx, updFile, fmt.Sprintf(
+		if _, err := a.runSession(runCtx, updCtx, updFile, fmt.Sprintf(
 			"[Updater iter %d]\n"+
 				"GOAL: %s\n"+
 				"Verifier FAILED: %s\n\n"+
@@ -108,15 +103,14 @@ func (a *App) runLoopEngine(runCtx context.Context, goal string, maxIter int) {
 				"Output: a single prompt, 50-200 words, specific constraints.\n"+
 				"Call `attempt_completion` tool to return the refined prompt.",
 			iteration, goal, verifyResult)); err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 		refined := completionResult(updCtx)
 		if refined != "" {
 			implCtx.AppendUser(fmt.Sprintf("[Refined prompt from updater iter %d]\n%s", iteration, refined))
 		}
 	}
-	a.console.Error(fmt.Sprintf("Loop failed after %d iterations", maxIter))
+	return fmt.Errorf("loop failed after %d iterations", maxIter)
 }
 
 // changedFiles extracts paths from assistant tool_calls for edit/write.

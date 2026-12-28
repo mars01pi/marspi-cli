@@ -173,10 +173,19 @@ func TestNewSessionCommandPersistsResetAndBacksUpHistory(t *testing.T) {
 }
 
 func TestCompactCommandPersistsSummary(t *testing.T) {
+	testCompactCommand(t, "stop", "condensed history")
+}
+
+func TestCompactCommandPreservesSessionOnTruncation(t *testing.T) {
+	testCompactCommand(t, "length", "previous question")
+}
+
+func testCompactCommand(t *testing.T, finishReason, expected string) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"choices": []any{map[string]any{
-				"finish_reason": "stop",
+				"finish_reason": finishReason,
 				"message":       llm.Message{"role": "assistant", "content": "condensed history"},
 			}},
 		})
@@ -197,7 +206,10 @@ func TestCompactCommandPersistsSummary(t *testing.T) {
 		t.Fatalf("handled=%v quit=%v", handled, quit)
 	}
 	resumed, err := app.newSession(path, "unused rules")
-	if err != nil || resumed.Len() != 2 || resumed.Messages[1]["content"] != "condensed history" {
-		t.Fatalf("compact result was not persisted: history=%v err=%v", resumed, err)
+	if err != nil || resumed.Len() != 2 || resumed.Messages[1]["content"] != expected {
+		t.Fatalf("unexpected saved session: history=%v err=%v", resumed, err)
+	}
+	if history.Len() != 2 || history.Messages[1]["content"] != expected {
+		t.Fatalf("unexpected active session: %v", history.Messages)
 	}
 }

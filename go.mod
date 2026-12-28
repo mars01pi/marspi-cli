@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.11.6
-	github.com/mars/marspi-core v1.0.1-0.20261125110845-2be440352835
+	github.com/mars/marspi-core v1.0.2-0.20261228023546-58dbb08a3aed
 	github.com/mars/marspi-graph v0.0.0-20261125111120-63e220156d34
 	github.com/mattn/go-isatty v0.0.20
 )
@@ -51,6 +51,6 @@ require (
 	modernc.org/sqlite v1.53.0 // indirect
 )
 
-replace github.com/mars/marspi-core => github.com/mars01pi/marspi-core v1.0.1-0.20261125110845-2be440352835
+replace github.com/mars/marspi-core => github.com/mars01pi/marspi-core v1.0.2-0.20261228023546-58dbb08a3aed
 
 replace github.com/mars/marspi-graph => github.com/mars01pi/marspi-graph v0.0.0-20261125111120-63e220156d34

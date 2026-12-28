@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,11 +12,10 @@ import (
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/prompt"
 	"github.com/mars/marspi-cli/internal/routing"
-	"github.com/mars/marspi-cli/internal/session"
+	"github.com/mars/marspi-cli/internal/runtime"
 	clitools "github.com/mars/marspi-cli/internal/tools"
 	"github.com/mars/marspi-cli/internal/ui"
 	"github.com/mars/marspi-core/agent"
-	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/llm"
 	"github.com/mars/marspi-core/logx"
 	"github.com/mars/marspi-core/mcp"
@@ -36,11 +34,8 @@ type App struct {
 	cfg      *config.Config
 	console  *ui.Printer
 	provider llm.Provider
-	model    llm.Model
 	routed   *routing.RoutedProvider
 	registry *tool.Registry
-	mem      *memory.Manager
-	skills   *skill.Manager
 	prompt   *prompt.System
 	runner   *agent.Runner
 }
@@ -48,7 +43,7 @@ type App struct {
 // NewApp 依据配置装配 App。
 func NewApp(cfg *config.Config) *App {
 	i18n.SetLang(cfg.Lang)
-	console := ui.Console
+	console := ui.NewPrinter()
 
 	mem := memory.New(cfg.MemoryDir)
 	skills := skill.New(nil)
@@ -107,8 +102,8 @@ func NewApp(cfg *config.Config) *App {
 	}
 
 	return &App{
-		cfg: cfg, console: console, provider: provider, model: model, routed: routed, registry: registry,
-		mem: mem, skills: skills, prompt: sys, runner: runner,
+		cfg: cfg, console: console, provider: provider, routed: routed, registry: registry,
+		prompt: sys, runner: runner,
 	}
 }
 
@@ -129,21 +124,20 @@ func (a *App) Run() error {
 		return ErrConfig
 	}
 
-	ctxFile := filepath.Join(a.cfg.SessionDir, "session.json")
-	systemPrompt := a.prompt.Assemble()
-	ctx, err := a.newSession(ctxFile, systemPrompt)
+	active, err := a.openSession(filepath.Join(a.cfg.SessionDir, "session.json"))
 	if err != nil {
 		return err
 	}
 
 	if os.Getenv("MARS_PLAIN") == "1" || !isatty.IsTerminal(os.Stdin.Fd()) {
-		return a.runPlain(ctx, ctxFile, systemPrompt)
+		return a.runPlain(active)
 	}
-	return a.runTUI(ctx, ctxFile, systemPrompt)
+	return a.runTUI(active)
 }
 
 // runPlain 使用单行 bufio REPL（管道或非 TTY 时）。
-func (a *App) runPlain(ctx *agentctx.Manager, ctxFile, systemPrompt string) error {
+func (a *App) runPlain(active *runtime.Session) error {
+	defer active.Close()
 	mode := a.provider.Model()
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
@@ -155,15 +149,14 @@ func (a *App) runPlain(ctx *agentctx.Manager, ctxFile, systemPrompt string) erro
 	}
 	logx.Debugf("provider model=%s url=%s routing=%s", a.provider.Model(), a.provider.APIURL(), a.cfg.Routing)
 
-	unsubEvents := a.runner.Events.Subscribe(ConsoleSink(a.console))
+	unsubEvents := active.Subscribe(ConsoleSink(a.console))
 	defer unsubEvents()
 
-	reader := bufio.NewReader(os.Stdin)
 	for {
 		a.console.Separator()
 		fmt.Printf("%s%s❯%s ", ui.Bold, ui.Blue, ui.Reset)
-		line, err := reader.ReadString('\n')
-		if err != nil {
+		line, err := a.console.ReadLine()
+		if err != nil && len(line) == 0 {
 			break // EOF / Ctrl-D
 		}
 		userInput := strings.TrimSpace(line)
@@ -171,150 +164,24 @@ func (a *App) runPlain(ctx *agentctx.Manager, ctxFile, systemPrompt string) erro
 			continue
 		}
 
-		if handled, quit := a.handleCommand(userInput, ctx, ctxFile, systemPrompt); quit {
+		if runtime.IsQuit(userInput) {
 			return nil
-		} else if handled {
-			continue
 		}
-
-		logx.Debugf("user input: %q", userInput)
-		normal := userInput + ", Current date: " + nowStr()
-		if a.routed != nil {
-			a.routed.Route(userInput, ctx.ToolFingerprint(10))
+		done, err := active.Submit(context.Background(), userInput)
+		if err != nil {
+			return err
 		}
-		if err := a.runSession(context.Background(), ctx, ctxFile, normal); err != nil {
-			a.console.Error(err.Error())
+		if outcome := <-done; outcome.Err != nil {
+			a.console.Error(outcome.Err.Error())
 		}
 	}
 	return nil
 }
 
-// handleCommand 处理内置斜杠命令。
-// 返回 (handled, quit)：handled=true 表示斜杠命令已消费；quit=true 表示退出 REPL。
-// 普通用户输入返回 (false, false)，由调用方进入 agent loop。
-func (a *App) handleCommand(userInput string, ctx *agentctx.Manager, ctxFile, systemPrompt string) (handled, quit bool) {
-	switch {
-	case userInput == "/q" || userInput == "/quit":
-		return true, true
-	case userInput == "/stop" || userInput == "/s":
-		a.console.Warning("No task running (use Esc during a task in TUI mode).")
-		return true, false
-	case userInput == "/c" || userInput == "/compact":
-		if err := ctx.FullCompact(); err != nil {
-			a.console.Error(err.Error())
-		} else if err := (session.File{Path: ctxFile}).Save(ctx.Messages); err != nil {
-			a.console.Error("save session: " + err.Error())
-		} else {
-			a.console.Success("Full compact success.")
-		}
-		return true, false
-	case userInput == "/n" || userInput == "/new":
-		if _, err := (session.File{Path: ctxFile}).Backup(); err != nil {
-			a.console.Error("back up session: " + err.Error())
-			return true, false
-		}
-		ctx.Clear()
-		ctx.ClearRuntimeInjections()
-		ctx.AppendSystem(systemPrompt)
-		if err := (session.File{Path: ctxFile}).Save(ctx.Messages); err != nil {
-			a.console.Error("save session: " + err.Error())
-			return true, false
-		}
-		a.console.Success("New session created.")
-		return true, false
-	case userInput == "/h" || userInput == "/help":
-		a.helper()
-		return true, false
-	case strings.HasPrefix(userInput, "/g") || strings.HasPrefix(userInput, "/goal"):
-		a.console.Warning("/goal is deprecated. Use /loop <goal> instead.")
-		return true, false
-	case userInput == "/devflow" || strings.HasPrefix(userInput, "/devflow ") ||
-		userInput == "/df" || strings.HasPrefix(userInput, "/df "):
-		req, ok := parseDevflowRequest(userInput)
-		if !ok {
-			a.console.Error("Usage: /df <goal> | /df --workflow path.yaml <goal> | /df resume <threadID> | /df list | /df --no-push <goal>")
-			return true, false
-		}
-		if req.List {
-			a.console.Success("🎯 DevFlow checkpoints")
-		} else if req.ResumeThreadID != "" {
-			a.console.Success("🎯 DevFlow resume: " + req.ResumeThreadID)
-		} else {
-			a.console.Success("🎯 DevFlow: " + req.Goal)
-		}
-		if !a.console.TUIMode() {
-			a.runDevFlowEngine(context.Background(), req)
-		}
-		return true, false
-	case userInput == "/supervise" || strings.HasPrefix(userInput, "/supervise ") ||
-		userInput == "/sv" || strings.HasPrefix(userInput, "/sv "):
-		req, ok := parseSuperviseRequest(userInput)
-		if !ok {
-			a.console.Error("Usage: /sv <goal> | /sv resume <threadID> | /sv list")
-			return true, false
-		}
-		if req.List {
-			a.console.Success("🎯 Supervise checkpoints")
-		} else if req.ResumeThreadID != "" {
-			a.console.Success("🎯 Supervise resume: " + req.ResumeThreadID)
-		} else {
-			a.console.Success("🎯 Supervise: " + req.Goal)
-		}
-		if !a.console.TUIMode() {
-			a.runSupervisorEngine(context.Background(), req, 8)
-		}
-		return true, false
-	case userInput == "/loopg" || strings.HasPrefix(userInput, "/loopg ") ||
-		userInput == "/lg" || strings.HasPrefix(userInput, "/lg "):
-		goal, ok := parseGraphLoopGoal(userInput)
-		if !ok {
-			a.console.Error("Please input '/lg or /loopg <query>'")
-			return true, false
-		}
-		a.console.Success("🎯 Graph Loop: " + goal)
-		if !a.console.TUIMode() {
-			a.runGraphLoopEngine(context.Background(), goal, 5)
-		}
-		return true, false
-	case userInput == "/loop" || strings.HasPrefix(userInput, "/loop ") ||
-		userInput == "/l" || strings.HasPrefix(userInput, "/l "):
-		goal, ok := parseLoopGoal(userInput)
-		if !ok {
-			a.console.Error("Please input '/l or /loop <query>'")
-			return true, false
-		}
-		a.console.Success("🎯 Loop: " + goal)
-		if !a.console.TUIMode() {
-			a.runLoopEngine(context.Background(), goal, 5)
-		}
-		return true, false
+func (a *App) openSession(path string) (*runtime.Session, error) {
+	options := runtime.Options{Config: a.cfg, Runner: a.runner, Host: a.console, Path: path, SystemPrompt: a.prompt.Assemble()}
+	if a.routed != nil {
+		options.Router = a.routed
 	}
-	return false, false
-}
-
-// parseLoopGoal 解析 /loop 或 /l 命令的目标；格式不合法时 ok=false。
-func parseLoopGoal(userInput string) (goal string, ok bool) {
-	var rest string
-	switch {
-	case strings.HasPrefix(userInput, "/loop "):
-		rest = userInput[6:]
-	case userInput == "/loop":
-		return "", false
-	case strings.HasPrefix(userInput, "/l "):
-		rest = userInput[3:]
-	case userInput == "/l":
-		return "", false
-	default:
-		return "", false
-	}
-	goal = strings.TrimSpace(rest)
-	return goal, goal != ""
-}
-
-func (a *App) helper() {
-	a.console.Text(i18n.T("cli.welcome"))
-	a.console.Text(i18n.T("cli.help_intro"))
-	for _, h := range i18n.HelpCommands {
-		a.console.Text(fmt.Sprintf("  %-16s -- %s", h.Cmd, h.Desc()))
-	}
+	return runtime.New(options)
 }

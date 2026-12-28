@@ -65,13 +65,7 @@ func streamID(iteration int, field string) string {
 }
 
 // RenderAgentEvent 将 agent 镜像事件转为 TUI ui.Event 并写入 channel。
-func RenderAgentEvent(ch chan<- Event, ev AgentEvent) {
-	if ch == nil {
-		return
-	}
-	send := func(e Event) {
-		ch <- e
-	}
+func RenderAgentEvent(send func(Event), ev AgentEvent) {
 	switch ev.Type {
 	case AgentRunStart, AgentRunEnd:
 	case AgentTurnStart:

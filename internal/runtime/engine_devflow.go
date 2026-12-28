@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 import (
 	"context"
@@ -23,35 +23,31 @@ type devflowRequest struct {
 
 // runDevFlowEngine runs Design→Develop→Review→Test→Push via workflow Spec.
 // Checkpoints share .marspicli/checkpoints.db with /sv.
-func (a *App) runDevFlowEngine(ctx context.Context, req devflowRequest) {
+func (a *Session) runDevFlowEngine(ctx context.Context, req devflowRequest) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	cp, dbPath, err := a.openSupervisorCheckpointer()
 	if err != nil {
-		a.console.Error("Checkpoint DB: " + err.Error())
-		return
+		return fmt.Errorf("Checkpoint DB: %w", err)
 	}
 	defer cp.Close()
 
 	if req.List {
-		a.listDevflowCheckpoints(ctx, cp, dbPath)
-		return
+		return a.listDevflowCheckpoints(ctx, cp, dbPath)
 	}
 
 	var spec workflow.Spec
 	if req.WorkflowPath != "" {
 		spec, err = workflow.LoadSpec(req.WorkflowPath)
 		if err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 	} else {
 		spec, err = workflow.Builtin("devflow")
 		if err != nil {
-			a.console.Error(err.Error())
-			return
+			return err
 		}
 	}
 
@@ -69,10 +65,10 @@ func (a *App) runDevFlowEngine(ctx context.Context, req devflowRequest) {
 		AllowPush:            req.AllowPush,
 		MaxRework:            3,
 		MaxSteps:             40,
-		SystemPrompt:         a.prompt.Assemble(),
+		SystemPrompt:         a.systemPrompt,
 		Model:                a.modelClient(),
-		Provider:             a.provider,
-		Registry:             a.registry,
+		Provider:             a.runner.Provider,
+		Registry:             a.runner.Registry,
 		Reporter:             a.console,
 		Events:               a.runner.Events,
 		MaxContext:           a.cfg.MaxContext,
@@ -98,14 +94,13 @@ func (a *App) runDevFlowEngine(ctx context.Context, req devflowRequest) {
 	if err != nil {
 		if ctx.Err() != nil {
 			a.console.Warning(fmt.Sprintf("DevFlow stopped (thread=%s). Resume with: /df resume %s", threadID, threadID))
-			return
+			return err
 		}
 		if errors.Is(err, workflow.ErrApprovalDenied) {
 			a.console.Warning("Push denied — DevFlow stopped.")
-			return
+			return err
 		}
-		a.console.Error("DevFlow error: " + err.Error())
-		return
+		return fmt.Errorf("DevFlow error: %w", err)
 	}
 	status := res.State.GetString("status")
 	phase := res.State.GetString("phase")
@@ -116,13 +111,13 @@ func (a *App) runDevFlowEngine(ctx context.Context, req devflowRequest) {
 	if pr := res.State.GetString("push_result"); pr != "" && pr != res.Message {
 		a.console.Text(pr)
 	}
+	return nil
 }
 
-func (a *App) listDevflowCheckpoints(ctx context.Context, cp *checkpoint.SQLite, dbPath string) {
+func (a *Session) listDevflowCheckpoints(ctx context.Context, cp *checkpoint.SQLite, dbPath string) error {
 	list, err := cp.ListResumable(ctx)
 	if err != nil {
-		a.console.Error(err.Error())
-		return
+		return err
 	}
 	a.console.Text("db=" + dbPath)
 	shown := 0
@@ -141,6 +136,7 @@ func (a *App) listDevflowCheckpoints(ctx context.Context, cp *checkpoint.SQLite,
 	if shown == 0 {
 		a.console.Text("No resumable DevFlow threads.")
 	}
+	return nil
 }
 
 func formatDevflowHITL(info workflow.InterruptInfo) string {

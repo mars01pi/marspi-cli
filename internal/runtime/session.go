@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 import (
 	"context"
@@ -6,11 +6,12 @@ import (
 	"fmt"
 
 	"github.com/mars/marspi-cli/internal/session"
+	"github.com/mars/marspi-core/agent"
 	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/llm"
 )
 
-func (a *App) newSession(path, systemPrompt string) (*agentctx.Manager, error) {
+func (a *Session) newSession(path, systemPrompt string) (*agentctx.Manager, error) {
 	history := agentctx.NewWithModel(a.cfg.MaxContext, a.modelClient(), a.console)
 	messages, err := (session.File{Path: path}).Load()
 	if err != nil {
@@ -26,18 +27,18 @@ func (a *App) newSession(path, systemPrompt string) (*agentctx.Manager, error) {
 	return history, nil
 }
 
-func (a *App) modelClient() llm.Model {
-	if a.model != nil {
-		return a.model
+func (a *Session) modelClient() llm.Model {
+	if a.runner.Model != nil {
+		return a.runner.Model
 	}
-	return llm.FromProvider(a.provider)
+	return llm.FromProvider(a.runner.Provider)
 }
 
-func (a *App) runSession(runCtx context.Context, history *agentctx.Manager, path, input string) error {
-	_, runErr := a.runner.Run(runCtx, history, input)
+func (a *Session) runSession(runCtx context.Context, history *agentctx.Manager, path, input string) (agent.RunResult, error) {
+	result, runErr := a.runner.Run(runCtx, history, input)
 	history.ClearRuntimeInjections()
 	if saveErr := (session.File{Path: path}).Save(history.Messages); saveErr != nil {
-		return errors.Join(runErr, fmt.Errorf("save session: %w", saveErr))
+		return result, errors.Join(runErr, fmt.Errorf("save session: %w", saveErr))
 	}
-	return runErr
+	return result, runErr
 }

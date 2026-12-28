@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -173,16 +174,16 @@ Respond with ONLY a single integer.`
 
 var digitRe = regexp.MustCompile(`\d+`)
 
-func llmScore(userQuery, fingerprint string, high llm.Provider, ui console.Host) int {
+func llmScore(ctx context.Context, userQuery, fingerprint string, high llm.Provider, ui console.Host) int {
 	prompt := fmt.Sprintf(scoringPrompt, fingerprint, userQuery)
-	body := high.BuildBody([]llm.Message{{"role": "user", "content": prompt}}, nil)
+	zero := 0
+	request := llm.GenerateRequest{Messages: []llm.Message{{"role": "user", "content": prompt}}, Options: llm.RequestOptions{Timeout: 15 * time.Second, MaxRetries: &zero}}
 	ui.StartSpinner("Smart Routing...")
-	raw, err := llm.Request(high.APIURL(), body, high.Headers(), 15*time.Second, 0)
+	parsed, err := llm.Call(ctx, llm.FromProvider(high), request, nil)
 	ui.EndSpinner()
 	if err != nil {
 		return 5
 	}
-	parsed := high.ParseResponse(raw)
 	match := digitRe.FindString(strings.TrimSpace(parsed.Content))
 	if match == "" {
 		return 5
@@ -201,6 +202,13 @@ func llmScore(userQuery, fingerprint string, high llm.Provider, ui console.Host)
 // Route 依据任务复杂度评分切换到对应 tier，对齐 route。
 // fingerprint 由调用方从上下文生成（ctx.ToolFingerprint）。
 func (r *RoutedProvider) Route(userQuery, fingerprint string) {
+	_ = r.RouteContext(context.Background(), userQuery, fingerprint)
+}
+
+func (r *RoutedProvider) RouteContext(ctx context.Context, userQuery, fingerprint string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	kw := keywordScore(userQuery)
 	var tier string
 	switch {
@@ -210,7 +218,7 @@ func (r *RoutedProvider) Route(userQuery, fingerprint string) {
 		tier = "high"
 	default:
 		if high := r.tiers["high"]; len(high) > 0 {
-			ls := llmScore(userQuery, fingerprint, high[0], r.ui)
+			ls := llmScore(ctx, userQuery, fingerprint, high[0], r.ui)
 			final := int(float64(kw)*0.3 + float64(ls)*0.7 + 0.5)
 			switch {
 			case final <= r.thresholds["low_max"]:
@@ -224,10 +232,14 @@ func (r *RoutedProvider) Route(userQuery, fingerprint string) {
 			tier = r.defaultTier
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	providers := r.tiers[tier]
 	if len(providers) == 0 {
 		providers = r.tiers[r.defaultTier]
 	}
 	r.current = providers[0]
 	r.ui.Text(fmt.Sprintf("→ %s: %s", tier, r.current.Model()))
+	return nil
 }

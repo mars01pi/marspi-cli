@@ -5,13 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/ui"
 )
-
-func nowStr() string { return time.Now().Format("2006-01-02 15:04:05") }
 
 // Doctor 运行环境诊断，返回失败项数量，对齐 mangopi 的 doctor。
 func Doctor(cfg *config.Config) int {

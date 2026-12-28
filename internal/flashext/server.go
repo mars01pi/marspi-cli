@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-cli/internal/flash"
 	"github.com/mars/marspi-core/agentctx"
-	"github.com/mars/marspi-core/flash"
 	"github.com/mars/marspi-core/llm"
 	"github.com/mars/marspi-core/memory"
 )
@@ -78,7 +78,7 @@ func (s *Server) augment(messages []llm.Message) []llm.Message {
 	toolCtx := ctx.ToolContext(10, 800)
 	var elems []string
 
-	complexity := ctx.AssessComplexity()
+	complexity := assessComplexity(ctx)
 	now := time.Now().Unix()
 	if complexity == "deep" && now-s.lastDeepTS < 60 {
 		complexity = "fast"

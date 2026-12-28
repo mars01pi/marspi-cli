@@ -12,6 +12,7 @@ import (
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/prompt"
+	"github.com/mars/marspi-cli/internal/routing"
 	"github.com/mars/marspi-cli/internal/session"
 	clitools "github.com/mars/marspi-cli/internal/tools"
 	"github.com/mars/marspi-cli/internal/ui"
@@ -36,7 +37,7 @@ type App struct {
 	console  *ui.Printer
 	provider llm.Provider
 	model    llm.Model
-	routed   *llm.RoutedProvider
+	routed   *routing.RoutedProvider
 	registry *tool.Registry
 	mem      *memory.Manager
 	skills   *skill.Manager
@@ -77,9 +78,9 @@ func NewApp(cfg *config.Config) *App {
 	}
 
 	var provider llm.Provider = llm.NewProvider(cfg.Model, cfg.APIURL, cfg.APIKey)
-	var routed *llm.RoutedProvider
+	var routed *routing.RoutedProvider
 	if cfg.Routing == "on" {
-		if rp, err := llm.NewRoutedProviderFromFile(cfg.ProvidersFile); err == nil {
+		if rp, err := routing.NewRoutedProviderFromFile(cfg.ProvidersFile); err == nil {
 			rp.SetUI(console)
 			routed = rp
 			provider = rp

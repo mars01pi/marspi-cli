@@ -70,6 +70,7 @@ func (a *App) runDevFlowEngine(ctx context.Context, req devflowRequest) {
 		MaxRework:            3,
 		MaxSteps:             40,
 		SystemPrompt:         a.prompt.Assemble(),
+		Model:                a.modelClient(),
 		Provider:             a.provider,
 		Registry:             a.registry,
 		Reporter:             a.console,

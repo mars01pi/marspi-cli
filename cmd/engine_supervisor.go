@@ -55,6 +55,7 @@ func (a *App) runSupervisorEngine(ctx context.Context, req superviseRequest, max
 		Goal:                 req.Goal,
 		MaxSteps:             maxSteps,
 		SystemPrompt:         a.prompt.Assemble(),
+		Model:                a.modelClient(),
 		Provider:             a.provider,
 		Registry:             a.registry,
 		Reporter:             a.console,

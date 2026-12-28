@@ -28,6 +28,11 @@ type Entry struct {
 	Corrupt      bool      `json:"corrupt,omitempty"`
 }
 
+type metadata struct {
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type Store struct {
 	Dir         string
 	LegacyPath  string
@@ -60,6 +65,11 @@ func (store Store) New() (string, string, error) {
 			return "", "", err
 		}
 		if err := (File{Path: path}).Save(nil); err != nil {
+			return "", "", err
+		}
+		now := time.Now().UTC()
+		if err := writeMetadata(path, now, now); err != nil {
+			_ = os.Remove(path)
 			return "", "", err
 		}
 		return id, path, nil
@@ -122,7 +132,11 @@ func (store Store) entry(id, path string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	entry := Entry{ID: id, Title: "Untitled session", Path: path, CreatedAt: info.ModTime(), UpdatedAt: info.ModTime()}
+	createdAt, updatedAt, err := ensureMetadata(path, info.ModTime())
+	if err != nil {
+		return Entry{}, err
+	}
+	entry := Entry{ID: id, Title: "Untitled session", Path: path, CreatedAt: createdAt, UpdatedAt: updatedAt}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Entry{}, err
@@ -136,6 +150,37 @@ func (store Store) entry(id, path string) (Entry, error) {
 	entry.MessageCount = len(messages)
 	entry.Title = sessionTitle(messages)
 	return entry, nil
+}
+
+func metadataPath(path string) string { return path + ".meta" }
+
+func ensureMetadata(path string, fallback time.Time) (time.Time, time.Time, error) {
+	data, err := os.ReadFile(metadataPath(path))
+	if err == nil {
+		var value metadata
+		if err := json.Unmarshal(data, &value); err == nil && !value.CreatedAt.IsZero() {
+			if value.UpdatedAt.IsZero() {
+				value.UpdatedAt = fallback.UTC()
+			}
+			return value.CreatedAt, value.UpdatedAt, nil
+		}
+	}
+	if !errors.Is(err, os.ErrNotExist) && err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	createdAt := fallback.UTC()
+	if err := writeMetadata(path, createdAt, fallback); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return createdAt, fallback.UTC(), nil
+}
+
+func writeMetadata(path string, createdAt, updatedAt time.Time) error {
+	data, err := json.Marshal(metadata{CreatedAt: createdAt.UTC(), UpdatedAt: updatedAt.UTC()})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(metadataPath(path), data, 0o600)
 }
 
 func (store Store) writeIndex(entries []Entry) error {

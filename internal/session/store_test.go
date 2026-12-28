@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,14 @@ func TestStoreCreatesListsAndResolvesSessions(t *testing.T) {
 	if entries[0].ID != id || entries[0].Title != "new question" || entries[0].MessageCount != 1 {
 		t.Fatalf("new entry=%+v", entries[0])
 	}
+	createdAt := entries[0].CreatedAt
+	if err := (File{Path: path}).Save([]llm.Message{{"role": "user", "content": "updated"}}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.List()
+	if err != nil || len(updated) != 2 || !updated[0].CreatedAt.Equal(createdAt) {
+		t.Fatalf("created time changed after save: initial=%v updated=%v err=%v", createdAt, updated, err)
+	}
 	if legacy, err := store.Path(DefaultID); err != nil || legacy != store.LegacyPath {
 		t.Fatalf("default path=%q err=%v", legacy, err)
 	}
@@ -52,6 +61,35 @@ func TestStoreCreatesListsAndResolvesSessions(t *testing.T) {
 	index, err := os.ReadFile(store.IndexPath)
 	if err != nil || strings.Contains(string(index), "\"path\"") {
 		t.Fatalf("index should be rebuilt without absolute paths: %s, err=%v", index, err)
+	}
+}
+
+func TestStoreKeepsLegacyCreationTimeStable(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "session"))
+	if err := os.MkdirAll(store.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := store.LegacyPath
+	if err := os.WriteFile(path, []byte(`[{"role":"user","content":"first"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.List()
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first list=%v err=%v", first, err)
+	}
+	if err := (File{Path: path}).Save([]llm.Message{{"role": "user", "content": "second"}}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.List()
+	if err != nil || len(second) != 1 || !second[0].CreatedAt.Equal(first[0].CreatedAt) {
+		t.Fatalf("creation time changed: first=%v second=%v err=%v", first, second, err)
+	}
+}
+
+func TestEntryJSONOmitsLocalPath(t *testing.T) {
+	data, err := json.Marshal(Entry{ID: "abc", Path: "/private/project/session.json"})
+	if err != nil || strings.Contains(string(data), "private/project") {
+		t.Fatalf("entry JSON leaked path: %s err=%v", data, err)
 	}
 }
 

@@ -47,8 +47,11 @@ export MARS_PERMISSION=workspace-write
 
 # 会话管理
 ./marspi-cli session list
+./marspi-cli session list --json
 ./marspi-cli session new
 ./marspi-cli resume <session-id>
+./marspi-cli resume --last
+./marspi-cli resume   # 交互选择历史会话
 # 也可以使用全局参数恢复会话
 ./marspi-cli --session <session-id>
 
@@ -151,7 +154,7 @@ printf '概括 README.md' | ./marspi-cli run
 | `MARSPI_CHECKPOINT_DB` | `.marspicli/checkpoints.db` | Supervisor / DevFlow 图检查点 SQLite 路径 |
 | `MARSPI_DEVFLOW_ALLOW_PUSH` | `true` | `=0`/`false` 时 DevFlow 跳过 push（等同 `--no-push`） |
 
-持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）。交互模式默认继续使用 `session/session.json`，`session new` 创建的会话保存在 `session/sessions/<session-id>.json`，`session list` 会同步生成 `session/index.json`。旧会话可以使用 `default` 作为 ID，或直接运行不带 `--session` 的交互模式。
+持久化目录：`<cwd>/.marspicli/`（session、memory、loops、providers.json、checkpoints.db）。交互模式默认继续使用 `session/session.json`，`session new` 创建的会话保存在 `session/sessions/<session-id>.json`，每个会话的创建和更新时间保存在旁车元数据文件中，`session list` 会同步生成 `session/index.json`。旧会话可以使用 `default` 作为 ID，或直接运行不带 `--session` 的交互模式。`resume --last` 恢复最近的有效会话，`resume` 显示编号列表。`session list --json` 输出不含本地绝对路径的会话元数据。
 
 CLI 负责读取 `MARS_*` 配置、装配系统提示词和管理会话文件。交互式 Plain、TUI 和 `/loop` 都调用 Core 的 `agent.Run`，运行结束（包括取消）后由 CLI 保存一次会话。`session.json` 沿用原有消息数组格式，并支持从旧 `.tmp` 文件恢复；`/new` 备份后立即保存新会话，`/compact` 成功后立即保存。提示词只为当前已注册的工具生成使用指引。
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-core/agent"
 	"github.com/mars/marspi-core/console"
 	"github.com/mars/marspi-core/llm"
@@ -73,6 +74,30 @@ func TestSessionBusyCancellationAndReuse(t *testing.T) {
 	if _, err := active.Submit(t.Context(), "after close"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("submit after close: %v", err)
 	}
+}
+
+func TestSessionHoldsFileLockUntilClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	options := Options{
+		Config: &config.Config{MaxContext: 100000}, Host: silentHost{},
+		Runner: &agent.Runner{Model: llm.ModelFunc(func(context.Context, llm.GenerateRequest, llm.StreamHandler) (llm.Response, error) {
+			return llm.Response{Content: "ok", FinishReason: "stop"}, nil
+		})},
+		Path: path, SystemPrompt: "rules",
+	}
+	first, err := New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(options); !errors.Is(err, session.ErrLocked) {
+		t.Fatalf("second session error=%v, want ErrLocked", err)
+	}
+	first.Close()
+	second, err := New(options)
+	if err != nil {
+		t.Fatalf("session after close: %v", err)
+	}
+	second.Close()
 }
 
 func TestSessionApprovalIsSingleUseAndCloseUnblocks(t *testing.T) {

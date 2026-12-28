@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mars/marspi-core/agentctx"
@@ -114,4 +115,23 @@ func TestLoadDoesNotReplaceUnreadablePath(t *testing.T) {
 	if err != nil || !info.IsDir() {
 		t.Fatalf("unreadable path was changed: %v", err)
 	}
+}
+
+func TestSessionLockRejectsConcurrentOwnerAndReleases(t *testing.T) {
+	file := File{Path: filepath.Join(t.TempDir(), "session.json")}
+	release, err := file.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Lock(); !errors.Is(err, ErrLocked) || !strings.Contains(err.Error(), "pid=") {
+		t.Fatalf("second lock error=%v, want ErrLocked", err)
+	}
+	if _, err := os.Stat(file.Path + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if _, err := file.Lock(); err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	_ = os.Remove(file.Path + ".lock")
 }

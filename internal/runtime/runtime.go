@@ -8,6 +8,7 @@ import (
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/events"
+	sessionfile "github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-core/agent"
 	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/console"
@@ -52,12 +53,13 @@ type Session struct {
 	history      *agentctx.Manager
 	events       events.Stream
 
-	mu         sync.Mutex
-	closed     bool
-	active     *task
-	approvalMu sync.Mutex
-	nextID     uint64
-	pending    *approval
+	mu          sync.Mutex
+	closed      bool
+	active      *task
+	approvalMu  sync.Mutex
+	nextID      uint64
+	pending     *approval
+	releaseLock func()
 }
 
 type task struct {
@@ -77,8 +79,18 @@ func New(options Options) (*Session, error) {
 	if session.runner.Events == nil {
 		session.runner.Events = agent.NewEmitter()
 	}
+	if options.Path != "" {
+		release, err := (sessionfile.File{Path: options.Path}).Lock()
+		if err != nil {
+			return nil, err
+		}
+		session.releaseLock = release
+	}
 	history, err := session.newSession(options.Path, options.SystemPrompt)
 	if err != nil {
+		if session.releaseLock != nil {
+			session.releaseLock()
+		}
 		return nil, err
 	}
 	session.history = history
@@ -166,5 +178,12 @@ func (session *Session) Close() {
 	if active != nil {
 		active.cancel()
 		<-active.done
+	}
+	session.mu.Lock()
+	release := session.releaseLock
+	session.releaseLock = nil
+	session.mu.Unlock()
+	if release != nil {
+		release()
 	}
 }

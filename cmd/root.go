@@ -170,6 +170,11 @@ func (a *App) RunSessionContext(ctx context.Context, path string) error {
 	}
 	defer func() { _ = a.Close() }()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, stop := interruptContext(ctx)
+	defer stop()
 	if err := a.cfg.Initialize(); err != nil {
 		return err
 	}
@@ -215,6 +220,13 @@ func (a *App) Close() error {
 // runPlain 使用单行 bufio REPL（管道或非 TTY 时）。
 func (a *App) runPlain(ctx context.Context, active *runtime.Session) error {
 	defer active.Close()
+	input, cleanup, err := commandInput(ctx, a.input)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	a.console.SetInput(ctx, input)
+	defer a.console.EndSpinner()
 	mode := a.provider.Model()
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
@@ -236,6 +248,9 @@ func (a *App) runPlain(ctx context.Context, active *runtime.Session) error {
 		a.console.Separator()
 		_, _ = fmt.Fprintf(a.output, "%s%s❯%s ", ui.Bold, ui.Blue, ui.Reset)
 		line, err := a.console.ReadLine()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
 		if err != nil && len(line) == 0 {
 			break // EOF / Ctrl-D
 		}
@@ -251,7 +266,14 @@ func (a *App) runPlain(ctx context.Context, active *runtime.Session) error {
 		if err != nil {
 			return err
 		}
-		if outcome := <-done; outcome.Err != nil {
+		outcome := <-done
+		if cause := ctx.Err(); cause != nil {
+			if errors.Is(outcome.Err, cause) {
+				return outcome.Err
+			}
+			return errors.Join(cause, outcome.Err)
+		}
+		if outcome.Err != nil {
 			a.console.Error(outcome.Err.Error())
 		}
 	}

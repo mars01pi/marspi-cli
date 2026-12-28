@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
+	"github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-core/llm"
 )
 
@@ -97,5 +101,154 @@ func TestRunSessionContextCancelsTaskAndReleasesLock(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("session lock remains after cancellation: %v", err)
+	}
+}
+
+func TestExecuteContextAlreadyCanceled(t *testing.T) {
+	cfg := ioTestConfig(t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, args := range [][]string{nil, {"session", "new"}, {"resume", "default"}, {"run", "--json", "task"}} {
+		var output, diagnostics bytes.Buffer
+		if code := ExecuteContext(ctx, cfg, args, strings.NewReader(""), &output, &diagnostics); code != 130 || output.Len() != 0 {
+			t.Fatalf("%v exit=%d output=%q diagnostics=%q", args, code, output.String(), diagnostics.String())
+		}
+	}
+	if _, err := os.Stat(cfg.SessionDir); !os.IsNotExist(err) {
+		t.Fatalf("canceled command initialized session storage: %v", err)
+	}
+}
+
+func pipeInput(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		w.Close()
+		r.Close()
+	})
+	return r, w
+}
+
+func awaitExit(t *testing.T, done <-chan int, want int) {
+	t.Helper()
+	select {
+	case code := <-done:
+		if code != want {
+			t.Fatalf("exit=%d, want %d", code, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("command still blocked after cancellation")
+	}
+}
+
+func TestRunDeadlineWhileReadingPipe(t *testing.T) {
+	r, _ := pipeInput(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	cfg := ioTestConfig(t.TempDir())
+	var output bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- ExecuteContext(ctx, cfg, []string{"run", "--stream-json", "review"}, r, &output, io.Discard)
+	}()
+	awaitExit(t, done, 124)
+	if output.Len() != 0 {
+		t.Fatalf("unexpected events before EOF: %q", output.String())
+	}
+}
+
+func TestRunCanceledDuringInjectedRead(t *testing.T) {
+	cfg := ioTestConfig(t.TempDir())
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan int, 1)
+	var output bytes.Buffer
+	go func() {
+		done <- ExecuteContext(ctx, cfg, []string{"run", "--json"}, r, &output, io.Discard)
+	}()
+	if _, err := w.Write([]byte("partial prompt")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	awaitExit(t, done, 130)
+	if output.Len() != 0 {
+		t.Fatalf("unexpected result for partial prompt: %q", output.String())
+	}
+}
+
+func TestCancelIdlePlainReleasesSession(t *testing.T) {
+	cfg := ioTestConfig(t.TempDir())
+	store := session.NewStore(cfg.SessionDir)
+	id, path, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w := pipeInput(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		done <- ExecuteContext(ctx, cfg, []string{"resume", id}, r, cancelOnText{"❯", cancel}, io.Discard)
+	}()
+	awaitExit(t, done, 130)
+	release, err := (session.File{Path: path}).Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	// The CLI borrows the file. No abandoned read may consume the next byte.
+	if _, err := w.WriteString("x"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if data, err := io.ReadAll(r); err != nil || string(data) != "x" {
+		t.Fatalf("input after cancellation: %q, %v", data, err)
+	}
+}
+
+type cancelOnText struct {
+	text   string
+	cancel context.CancelFunc
+}
+
+func (w cancelOnText) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), w.text) {
+		w.cancel()
+	}
+	return len(p), nil
+}
+
+func TestCancelPlainApprovalPreventsWrite(t *testing.T) {
+	cfg := runConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"w1","type":"function","function":{"name":"write","arguments":"{\"path\":\"denied.txt\",\"content\":\"blocked\"}"}}]}}]}`)
+	})
+	cfg.LoopsDir = cfg.BasePersist
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r, w := pipeInput(t)
+	if _, err := w.WriteString("request a write\n"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		args := []string{"session", "new", "--permission", "workspace-write"}
+		done <- ExecuteContext(ctx, cfg, args, r, cancelOnText{"[y/n]", cancel}, io.Discard)
+	}()
+	awaitExit(t, done, 130)
+	if _, err := os.Stat(filepath.Join(cfg.ProjectRoot, "denied.txt")); !os.IsNotExist(err) {
+		t.Fatalf("canceled tool wrote a file: %v", err)
+	}
+	entries, err := session.NewStore(cfg.SessionDir).List()
+	if err != nil || len(entries) != 1 || entries[0].Corrupt || entries[0].MessageCount == 0 {
+		t.Fatalf("session after cancellation: %+v err=%v", entries, err)
+	}
+	if code, _, diagnostics := invoke(cfg, "/quit\n", "--session", entries[0].ID); code != 0 {
+		t.Fatalf("reopen exit=%d diagnostics=%q", code, diagnostics)
 	}
 }

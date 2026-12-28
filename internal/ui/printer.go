@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -19,15 +20,15 @@ func stripANSI(s string) string { return ansi.Strip(s) }
 
 // Printer 负责所有终端输出，内含并发安全的 spinner。
 type Printer struct {
-	mu      sync.Mutex
-	running bool
-	message string
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	stdin   *bufio.Reader
-	output  io.Writer
-	error   io.Writer
-	hooks   *Hooks
+	mu       sync.Mutex
+	running  bool
+	message  string
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	readLine func() (string, error)
+	output   io.Writer
+	error    io.Writer
+	hooks    *Hooks
 }
 
 // Console 是进程级默认 Printer。
@@ -54,7 +55,25 @@ func NewPrinterWithStreams(input io.Reader, output, errorOutput io.Writer) *Prin
 	if errorOutput == nil {
 		errorOutput = os.Stderr
 	}
-	return &Printer{stdin: bufio.NewReader(input), output: output, error: errorOutput}
+	p := &Printer{output: output, error: errorOutput}
+	p.SetInput(context.Background(), input)
+	return p
+}
+
+// SetInput shares the same buffered input between the prompt and approvals.
+// Check cancellation even when a reply is already buffered.
+func (p *Printer) SetInput(ctx context.Context, input io.Reader) {
+	reader := bufio.NewReader(input)
+	p.readLine = func() (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		line, err := reader.ReadString('\n')
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return line, err
+	}
 }
 
 // SetHooks 配置 TUI 转发；hooks 为 nil 时恢复标准输出模式。
@@ -317,7 +336,7 @@ func (p *Printer) CompactStatus(before, after, maxCtx int, strategy string) {
 }
 
 func (p *Printer) ReadLine() (string, error) {
-	return p.stdin.ReadString('\n')
+	return p.readLine()
 }
 
 // PromptApply 询问用户 y/n 确认，返回是否同意。
@@ -326,8 +345,8 @@ func (p *Printer) PromptApply(message string) bool {
 		return p.hooks.Confirm(message)
 	}
 	for {
-		_, _ = fmt.Fprintf(p.output, "%s%s [y/n]: %s", Yellow, message, Reset)
-		line, err := p.stdin.ReadString('\n')
+		p.Raw(fmt.Sprintf("%s%s [y/n]: %s", Yellow, message, Reset))
+		line, err := p.ReadLine()
 		if err != nil {
 			return false
 		}
@@ -337,7 +356,7 @@ func (p *Printer) PromptApply(message string) bool {
 		case "n", "no":
 			return false
 		default:
-			_, _ = fmt.Fprintln(p.output, "input y or n")
+			p.Raw("input y or n\n")
 		}
 	}
 }

@@ -15,12 +15,15 @@ import (
 var ErrCorrupt = errors.New("session file is corrupted")
 var ErrLocked = errors.New("session is locked")
 
+const staleLockGracePeriod = 10 * time.Minute
+
 type File struct {
 	Path string
 }
 
 type lockRecord struct {
 	PID       int    `json:"pid"`
+	Host      string `json:"host"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -31,13 +34,17 @@ func (file File) Lock() (func(), error) {
 		return nil, err
 	}
 	lockPath := file.Path + ".lock"
-	record, err := json.Marshal(lockRecord{PID: os.Getpid(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	host, _ := os.Hostname()
+	record, err := json.Marshal(lockRecord{PID: os.Getpid(), Host: host, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 	if err != nil {
 		return nil, err
 	}
 	handle, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
+			if removeStaleLock(lockPath) {
+				return file.Lock()
+			}
 			return nil, fmt.Errorf("%w: %s (%s)", ErrLocked, lockPath, lockDescription(lockPath))
 		}
 		return nil, err
@@ -55,6 +62,26 @@ func (file File) Lock() (func(), error) {
 	return func() { once.Do(func() { _ = os.Remove(lockPath) }) }, nil
 }
 
+func removeStaleLock(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var record lockRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		return false
+	}
+	host, _ := os.Hostname()
+	if record.Host != "" && record.Host != host {
+		return false
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, record.CreatedAt)
+	if err != nil || time.Since(createdAt) < staleLockGracePeriod || processAlive(record.PID) {
+		return false
+	}
+	return os.Remove(path) == nil
+}
+
 func lockDescription(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -64,7 +91,7 @@ func lockDescription(path string) string {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return "lock metadata invalid"
 	}
-	return fmt.Sprintf("pid=%d created_at=%s", record.PID, record.CreatedAt)
+	return fmt.Sprintf("pid=%d host=%s created_at=%s", record.PID, record.Host, record.CreatedAt)
 }
 
 func (file File) Load() ([]llm.Message, error) {
@@ -114,7 +141,30 @@ func (file File) Save(messages []llm.Message) error {
 	if err := os.Rename(temporary, file.Path); err != nil {
 		return errors.Join(err, os.Remove(temporary))
 	}
+	if err := touchMetadata(file.Path, time.Now().UTC()); err != nil {
+		return fmt.Errorf("update session metadata: %w", err)
+	}
 	return nil
+}
+
+func touchMetadata(path string, updatedAt time.Time) error {
+	metadataFile := metadataPath(path)
+	data, err := os.ReadFile(metadataFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var value metadata
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value.CreatedAt.IsZero() {
+		value.CreatedAt = updatedAt
+	}
+	value.UpdatedAt = updatedAt
+	return writeMetadata(path, value.CreatedAt, value.UpdatedAt)
 }
 
 func (file File) Backup() (string, error) {

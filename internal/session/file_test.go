@@ -1,11 +1,13 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/llm"
@@ -134,4 +136,50 @@ func TestSessionLockRejectsConcurrentOwnerAndReleases(t *testing.T) {
 		t.Fatalf("lock after release: %v", err)
 	}
 	_ = os.Remove(file.Path + ".lock")
+}
+
+func TestSessionLockKeepsActiveOldOwner(t *testing.T) {
+	file := File{Path: filepath.Join(t.TempDir(), "session.json")}
+	if err := os.MkdirAll(filepath.Dir(file.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := lockRecord{PID: os.Getpid(), Host: host, CreatedAt: time.Now().Add(-staleLockGracePeriod - time.Minute).UTC().Format(time.RFC3339Nano)}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file.Path+".lock", data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Lock(); !errors.Is(err, ErrLocked) {
+		t.Fatalf("active old lock was removed: %v", err)
+	}
+}
+
+func TestSessionLockRecoversDeadOldOwner(t *testing.T) {
+	file := File{Path: filepath.Join(t.TempDir(), "session.json")}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := lockRecord{PID: 999999999, Host: host, CreatedAt: time.Now().Add(-staleLockGracePeriod - time.Minute).UTC().Format(time.RFC3339Nano)}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file.Path+".lock", data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := file.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 }

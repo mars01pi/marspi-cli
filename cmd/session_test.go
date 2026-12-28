@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +86,90 @@ func TestSessionNewAndResumeCommands(t *testing.T) {
 
 	if code, _, diagnostics := invoke(cfg, "", "resume", entries[0].ID); code != 0 || diagnostics != "" {
 		t.Fatalf("resume exit=%d diagnostics=%q", code, diagnostics)
+	}
+}
+
+func TestSessionListJSONAndResumeLast(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		APIKey:      "fake",
+		ProjectRoot: root,
+		BasePersist: filepath.Join(root, ".marspicli"),
+		SessionDir:  filepath.Join(root, ".marspicli", "session"),
+		MemoryDir:   filepath.Join(root, ".marspicli", "memory"),
+		LoopsDir:    filepath.Join(root, ".marspicli", "loops"),
+		APIURL:      "https://example.invalid",
+		Model:       "test",
+		MaxContext:  100000,
+		MaxIter:     3,
+		Permission:  "legacy",
+	}
+	store := sessionstore.NewStore(cfg.SessionDir)
+	firstID, firstPath, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (sessionstore.File{Path: firstPath}).Save([]llm.Message{{"role": "user", "content": "first"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, secondPath, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (sessionstore.File{Path: secondPath}).Save([]llm.Message{{"role": "user", "content": "second"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = firstID
+
+	var output, diagnostics bytes.Buffer
+	if code := Execute(cfg, []string{"session", "list", "--json"}, strings.NewReader(""), &output, &diagnostics); code != 0 {
+		t.Fatalf("list exit=%d output=%q diagnostics=%q", code, output.String(), diagnostics.String())
+	}
+	var entries []sessionstore.Entry
+	if err := json.Unmarshal(output.Bytes(), &entries); err != nil || len(entries) != 2 || entries[0].Path != "" {
+		t.Fatalf("json entries=%v err=%v output=%q", entries, err, output.String())
+	}
+
+	output.Reset()
+	diagnostics.Reset()
+	t.Setenv("MARS_PLAIN", "1")
+	if code := Execute(cfg, []string{"resume", "--last"}, strings.NewReader("/quit\n"), &output, &diagnostics); code != 0 || diagnostics.Len() != 0 {
+		t.Fatalf("resume last exit=%d output=%q diagnostics=%q", code, output.String(), diagnostics.String())
+	}
+	if !strings.Contains(output.String(), "Marspi Cli v") || !strings.Contains(output.String(), "❯") {
+		t.Fatalf("resume last output=%q", output.String())
+	}
+}
+
+func TestResumeInteractiveSelectionSkipsCorruptSession(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		APIKey:      "fake",
+		ProjectRoot: root,
+		BasePersist: filepath.Join(root, ".marspicli"),
+		SessionDir:  filepath.Join(root, ".marspicli", "session"),
+		MemoryDir:   filepath.Join(root, ".marspicli", "memory"),
+		LoopsDir:    filepath.Join(root, ".marspicli", "loops"),
+		APIURL:      "https://example.invalid",
+		Model:       "test",
+		MaxContext:  100000,
+		MaxIter:     3,
+		Permission:  "legacy",
+	}
+	store := sessionstore.NewStore(cfg.SessionDir)
+	_, path, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (sessionstore.File{Path: path}).Save([]llm.Message{{"role": "user", "content": "recoverable"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.SessionsDir, "broken.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MARS_PLAIN", "1")
+	code, output, diagnostics := invoke(cfg, "1\n/quit\n", "resume")
+	if code != 0 || diagnostics != "" || !strings.Contains(output, "recoverable") || strings.Contains(output, "broken") {
+		t.Fatalf("resume selection exit=%d output=%q diagnostics=%q", code, output, diagnostics)
 	}
 }

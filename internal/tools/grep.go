@@ -2,7 +2,6 @@ package tools
 
 import (
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -10,8 +9,11 @@ import (
 
 // globRecursive 支持 ** 的 glob，对齐 Python glob(recursive=True)。
 // 策略：将模式按 ** 拆分，遍历文件树并用 doublestar 语义匹配。
-func globRecursive(pattern string) ([]string, error) {
+func (c *ctx) globRecursive(pattern string) ([]string, error) {
 	pattern = filepath.Clean(pattern)
+	if c.readRoot != nil {
+		pattern = filepath.ToSlash(pattern)
+	}
 	// 找到不含通配符的根前缀，作为遍历起点
 	root := globRoot(pattern)
 	re, err := globToRegexp(pattern)
@@ -19,7 +21,7 @@ func globRecursive(pattern string) ([]string, error) {
 		return nil, err
 	}
 	var matches []string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = c.walkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -29,7 +31,7 @@ func globRecursive(pattern string) ([]string, error) {
 		}
 		return nil
 	})
-	return matches, nil
+	return matches, err
 }
 
 // globRoot 返回模式中第一个通配符之前的目录部分。
@@ -107,15 +109,19 @@ func (t *grepTool) Run(args map[string]any) Result {
 	if !ok || base == "" {
 		base = "."
 	}
+	base, err = t.c.readPath(base)
+	if err != nil {
+		return Fail(err.Error())
+	}
 	var hits []string
-	_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, werr error) error {
+	err = t.c.walkDir(base, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return nil
 		}
 		if d.IsDir() {
 			return nil
 		}
-		data, rerr := os.ReadFile(path)
+		data, rerr := t.c.readFile(path)
 		if rerr != nil {
 			return nil
 		}
@@ -129,6 +135,9 @@ func (t *grepTool) Run(args map[string]any) Result {
 		}
 		return nil
 	})
+	if err != nil {
+		return Fail("grep error: " + err.Error())
+	}
 	if len(hits) == 0 {
 		return OK("none")
 	}

@@ -3,7 +3,6 @@ package tools
 import (
 	"encoding/base64"
 	"mime"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -131,10 +130,16 @@ func (t *viewImageTool) Run(args map[string]any) Result {
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
 		return Fail("view_image error: URL inputs are not supported. Download the image to a local file first, then pass the file path.")
 	}
-	if e := validateFilePath(t.c.root, path); e != "" {
-		return Fail("view_image error: " + e)
+	if t.c.readRoot == nil {
+		if e := validateFilePath(t.c.root, path); e != "" {
+			return Fail("view_image error: " + e)
+		}
 	}
-	fi, err := os.Stat(path)
+	path, err := t.c.readPath(path)
+	if err != nil {
+		return Fail(err.Error())
+	}
+	fi, err := t.c.stat(path)
 	if err != nil {
 		return Fail("view_image error: cannot stat file: " + err.Error())
 	}
@@ -148,7 +153,7 @@ func (t *viewImageTool) Run(args map[string]any) Result {
 	if !imageExts[ext] {
 		return Fail("view_image error: unsupported image format '" + ext + "' (supported: png,jpg,jpeg,gif,webp)")
 	}
-	data, err := os.ReadFile(path)
+	data, err := t.c.readFile(path)
 	if err != nil {
 		return Fail("view_image error: cannot read file: " + err.Error())
 	}

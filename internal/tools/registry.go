@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"os"
+
 	"github.com/mars/marspi-core/console"
 	"github.com/mars/marspi-core/memory"
 	"github.com/mars/marspi-core/rag"
@@ -21,6 +23,20 @@ type Options struct {
 func NewRegistry(options Options) *coretool.Registry {
 	registry := coretool.NewEmptyRegistry(options.Host)
 	Register(registry, options)
+	return registry
+}
+
+// NewReadOnlyRegistry exposes only project reads and turn completion.
+// The caller keeps root open for the registry's lifetime.
+func NewReadOnlyRegistry(root *os.Root, host Host) *coretool.Registry {
+	registry := coretool.NewEmptyRegistry(host)
+	scope := &ctx{root: root.Name(), console: host, readRoot: root}
+	image := &viewImageTool{c: scope}
+	registry.Register(&readTool{c: scope, image: image})
+	registry.Register(&searchTool{c: scope})
+	registry.Register(&grepTool{c: scope})
+	registry.Register(image)
+	registry.Register(coretool.NewAttemptCompletionTool())
 	return registry
 }
 

@@ -22,23 +22,23 @@ func TestInterleavedAgentOutputAndToolCompletion(t *testing.T) {
 	})
 	stream.Start()
 	for _, worker := range []string{"alpha", "beta"} {
-		stream.Accept(agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Iteration: 1, Type: agent.EventMessageDelta, DeltaField: agent.DeltaContent, Delta: worker})
+		stream.Accept(t.Context(), agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Iteration: 1, Type: agent.EventMessageDelta, DeltaField: agent.DeltaContent, Delta: worker})
 	}
 	if len(model.live) != 2 {
 		t.Fatalf("live streams=%d", len(model.live))
 	}
 	for _, worker := range []string{"alpha", "beta"} {
-		stream.Accept(agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Iteration: 1, Type: agent.EventMessageEnd, Streamed: true})
+		stream.Accept(t.Context(), agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Iteration: 1, Type: agent.EventMessageEnd, Streamed: true})
 	}
 	if len(model.live) != 0 {
 		t.Fatal("stream did not finish")
 	}
 	for _, worker := range []string{"alpha", "beta"} {
-		stream.Accept(agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Type: agent.EventToolStart, ToolCallID: "same", ToolName: "read"})
+		stream.Accept(t.Context(), agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Type: agent.EventToolStart, ToolCallID: "same", ToolName: "read"})
 	}
 	first := len(model.histItems) - 2
 	for _, worker := range []string{"alpha", "beta"} {
-		stream.Accept(agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Type: agent.EventToolEnd, ToolCallID: "same", ToolName: "read", ToolOK: worker == "alpha"})
+		stream.Accept(t.Context(), agent.Event{RunID: "graph", NodeID: "node", AgentID: worker, Type: agent.EventToolEnd, ToolCallID: "same", ToolName: "read", ToolOK: worker == "alpha"})
 	}
 	if len(model.histItems) != first+2 || model.histItems[first].style != "tool-ok" || !strings.Contains(model.histItems[first].text, "alpha") || model.histItems[first+1].style != "tool-fail" {
 		t.Fatalf("tool results attached to wrong row: %+v", model.histItems)

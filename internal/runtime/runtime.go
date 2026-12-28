@@ -112,7 +112,9 @@ func (session *Session) submit(parent context.Context, input string, commands bo
 	result := make(chan Outcome, 1)
 	go func() {
 		session.events.Start()
-		unsubscribe := session.runner.Events.Subscribe(session.events.Accept)
+		unsubscribe := session.runner.Events.Subscribe(func(event agent.Event) {
+			session.events.Accept(ctx, event)
+		})
 		outcome := session.execute(ctx, input, commands)
 		unsubscribe()
 		session.events.Finish(outcome.Result, outcome.Err)

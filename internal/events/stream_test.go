@@ -20,21 +20,21 @@ func TestConcurrentSourcesKeepGraphAndMessageIDs(t *testing.T) {
 		group.Go(func() {
 			raw := agent.Event{RunID: "graph", NodeID: fmt.Sprintf("node-%d", index), AgentID: "worker", Iteration: 1}
 			raw.Type = agent.EventTurnStart
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 			raw.Type = agent.EventMessageStart
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 			raw.Type = agent.EventMessageDelta
 			raw.DeltaField = agent.DeltaContent
 			raw.Delta = "first"
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 			raw.DeltaField = agent.DeltaReasoning
 			raw.Delta = "more"
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 			raw.DeltaField = agent.DeltaContent
 			raw.Delta = "first part"
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 			raw.Type = agent.EventMessageEnd
-			stream.Accept(raw)
+			stream.Accept(t.Context(), raw)
 		})
 	}
 	group.Wait()

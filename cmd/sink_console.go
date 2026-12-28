@@ -7,6 +7,7 @@ import (
 
 	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-cli/internal/i18n"
+	"github.com/mars/marspi-cli/internal/toolresult"
 	"github.com/mars/marspi-cli/internal/ui"
 	"github.com/mars/marspi-core/agent"
 )
@@ -90,7 +91,7 @@ func ConsoleSink(p *ui.Printer) events.Handler {
 			if p.TUIMode() {
 				return
 			}
-			renderToolEndPlain(p, ev)
+			renderToolEndPlain(p, event)
 		case agent.EventWarn:
 			p.Warning(ev.Text)
 		case agent.EventError:
@@ -159,15 +160,16 @@ func renderToolStartPlain(p *ui.Printer, ev agent.Event) {
 	p.Text(line)
 }
 
-func renderToolEndPlain(p *ui.Printer, ev agent.Event) {
-	renderToolPreviewPlain(p, ev.ToolResultLines)
-	if ev.ToolDenied {
-		p.Warning(i18n.T("tool.denied"))
-		return
+func renderToolEndPlain(p *ui.Printer, ev events.Event) {
+	if len(ev.ToolResultLines) > 0 || ev.Status != toolresult.Denied {
+		renderToolPreviewPlain(p, ev.ToolResultLines)
 	}
-	if ev.ToolOK {
+	switch ev.Status {
+	case toolresult.Denied, toolresult.Canceled, toolresult.Timeout:
+		p.Warning(i18n.T("tool." + ev.Status))
+	case toolresult.Completed:
 		p.Success(i18n.T("tool.result.ok"))
-	} else {
+	default:
 		p.Error(i18n.T("tool.result.fail"))
 	}
 }

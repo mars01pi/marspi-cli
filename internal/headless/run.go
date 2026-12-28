@@ -35,6 +35,7 @@ type record struct {
 	ToolCallID   string           `json:"tool_call_id,omitempty"`
 	Tool         string           `json:"tool,omitempty"`
 	Status       string           `json:"status,omitempty"`
+	ExitCode     *int             `json:"exit_code,omitempty"`
 	Delta        string           `json:"delta,omitempty"`
 	Content      string           `json:"content,omitempty"`
 	Error        string           `json:"error,omitempty"`
@@ -130,13 +131,8 @@ func project(event events.Event, total usage) record {
 		item.Type = "tool.started"
 	case agent.EventToolEnd:
 		item.Type = "tool.completed"
-		item.Status = "completed"
-		if !event.ToolOK {
-			item.Status = "failed"
-		}
-		if event.ToolDenied {
-			item.Status = "denied"
-		}
+		item.Status = event.Status
+		item.ExitCode = event.ExitCode
 	}
 	return item
 }

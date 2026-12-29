@@ -188,6 +188,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
+		if !m.running && m.commandKey(msg) {
+			return m, nil
+		}
+
 		switch msg.String() {
 		case "pgup", "ctrl+u":
 			return m.scrollHistory(true, m.vp.Height)

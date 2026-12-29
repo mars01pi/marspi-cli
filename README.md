@@ -123,15 +123,20 @@ printf '概括 README.md' | ./marspi-cli run
 
 | 按键 | 作用 |
 |------|------|
-| `Enter` | 发送消息 |
+| `/` | 空闲时在输入框开头列出内置命令，继续输入可按命令名或别名筛选 |
+| `↑` / `↓` | 在候选命令间切换 |
+| `Tab` | 填入选中的完整命令，带参数的命令会补一个空格 |
+| `Enter` | 提交输入框中的实际文本，即使候选列表仍然可见 |
 | `Shift+Enter` / `Ctrl+J` | 换行（Cursor/VS Code 终端下 Shift+Enter 发 `\n`） |
 | `Alt+Enter` | 换行（备用） |
 | `PgUp` / `PgDn` | 滚动历史（滚轮亦可） |
-| `Esc` | 中断当前 agent 任务 |
-| `/stop` / `/s` | 同上（命令方式） |
-| `Ctrl+C` | 退出（无任务时） |
+| `Esc` | 收起候选并保留输入，审批时拒绝操作，执行任务时中断 |
+| `/stop` / `/s` | 中断当前任务 |
+| `Ctrl+C` | 空闲时退出，执行或等待审批时取消当前任务 |
 
-历史区域可滚动；工具调用、思考、输出分区着色显示。
+例如输入 `/he`，按 `Tab` 填入 `/help`，再按 `Enter` 查看帮助。输入 `/l` 时，可用 `↓` 选中 `/loopg`，按 `Tab` 后继续输入目标。补全只在 TUI 空闲、光标位于单行命令末尾时出现。输入参数后自动收起。
+
+历史区域可滚动。工具调用、思考、输出分区着色显示。
 
 ---
 
@@ -219,7 +224,7 @@ marspi-cli/
 ├── cmd/
 │   ├── cli.go              # Cobra 命令入口与 run 子命令
 │   ├── root.go             # App 装配与 Plain 交互
-│   ├── repl.go             # Bubble Tea TUI
+│   ├── repl.go             # TUI 启动与事件接入
 │   ├── flashext.go         # Flash-ext 代理
 │   └── doctor.go           # 环境诊断
 ├── internal/
@@ -230,7 +235,9 @@ marspi-cli/
 │   ├── flashext/           # OpenAI 兼容代理服务
 │   ├── prompt/             # 系统提示词
 │   ├── session/            # JSON 会话存储、恢复与备份
+│   ├── slash/              # 交互命令注册表、解析与前缀匹配
 │   ├── tools/              # CLI 内置工具与显式工具装配
+│   ├── tui/                # Bubble Tea 输入、命令补全、审批与渲染
 │   ├── i18n/               # 国际化 (en/zh)
 │   └── ui/                 # TUI 事件 + Printer + Hooks
 └── .marspicli/             # 持久化目录

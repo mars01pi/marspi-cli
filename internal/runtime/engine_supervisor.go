@@ -178,22 +178,7 @@ func formatHITLConfirm(info orchestrator.InterruptInfo) string {
 	return b.String()
 }
 
-// parseSuperviseRequest 解析 /supervise 或 /sv 命令。
-// 支持: /sv <goal> | /sv resume <threadID> | /sv --resume <threadID> | /sv list
-func parseSuperviseRequest(userInput string) (superviseRequest, bool) {
-	var rest string
-	switch {
-	case strings.HasPrefix(userInput, "/supervise "):
-		rest = strings.TrimSpace(userInput[len("/supervise "):])
-	case userInput == "/supervise":
-		return superviseRequest{}, false
-	case strings.HasPrefix(userInput, "/sv "):
-		rest = strings.TrimSpace(userInput[len("/sv "):])
-	case userInput == "/sv":
-		return superviseRequest{}, false
-	default:
-		return superviseRequest{}, false
-	}
+func parseSuperviseArgs(rest string) (superviseRequest, bool) {
 	if rest == "" {
 		return superviseRequest{}, false
 	}

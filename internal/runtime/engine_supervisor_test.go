@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/mars/marspi-cli/internal/slash"
+)
 
 func TestParseSuperviseRequest(t *testing.T) {
 	tests := []struct {
@@ -21,7 +25,11 @@ func TestParseSuperviseRequest(t *testing.T) {
 		{"/other", false, "", "", false},
 	}
 	for _, tc := range tests {
-		got, ok := parseSuperviseRequest(tc.in)
+		name, args := slash.Parse(tc.in)
+		if tc.ok && name != slash.Supervise {
+			t.Fatalf("wrong command for %q: %s", tc.in, name)
+		}
+		got, ok := parseSuperviseArgs(args)
 		if ok != tc.ok {
 			t.Fatalf("%q: ok=%v want %v", tc.in, ok, tc.ok)
 		}

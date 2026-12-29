@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mars/marspi-graph/orchestrator"
@@ -43,23 +42,4 @@ func (a *Session) runGraphLoopEngine(ctx context.Context, goal string, maxIter i
 		return nil
 	}
 	return errors.New(res.Message)
-}
-
-// parseGraphLoopGoal 解析 /loopg 或 /lg 命令。
-func parseGraphLoopGoal(userInput string) (goal string, ok bool) {
-	var rest string
-	switch {
-	case strings.HasPrefix(userInput, "/loopg "):
-		rest = userInput[len("/loopg "):]
-	case userInput == "/loopg":
-		return "", false
-	case strings.HasPrefix(userInput, "/lg "):
-		rest = userInput[len("/lg "):]
-	case userInput == "/lg":
-		return "", false
-	default:
-		return "", false
-	}
-	goal = strings.TrimSpace(rest)
-	return goal, goal != ""
 }

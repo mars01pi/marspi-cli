@@ -161,23 +161,7 @@ func formatDevflowHITL(info workflow.InterruptInfo) string {
 	return b.String()
 }
 
-// parseDevflowRequest parses /devflow or /df.
-// Supports: /df <goal> | /df resume <id> | /df list | /df --workflow path.yaml <goal>
-// Optional: --no-push to skip git push phase.
-func parseDevflowRequest(userInput string) (devflowRequest, bool) {
-	var rest string
-	switch {
-	case strings.HasPrefix(userInput, "/devflow "):
-		rest = strings.TrimSpace(userInput[len("/devflow "):])
-	case userInput == "/devflow":
-		return devflowRequest{}, false
-	case strings.HasPrefix(userInput, "/df "):
-		rest = strings.TrimSpace(userInput[len("/df "):])
-	case userInput == "/df":
-		return devflowRequest{}, false
-	default:
-		return devflowRequest{}, false
-	}
+func parseDevflowArgs(rest string) (devflowRequest, bool) {
 	if rest == "" {
 		return devflowRequest{}, false
 	}

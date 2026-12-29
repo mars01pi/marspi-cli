@@ -40,6 +40,17 @@ func (a *Session) modelClient() llm.Model {
 
 func (a *Session) runSession(runCtx context.Context, history *agentctx.Manager, path, input string) (agent.RunResult, error) {
 	result, runErr := a.runner.Run(runCtx, history, input)
+	// A canceled approval may return false before cancellation reaches the
+	// model's child context. Resolve that ambiguity before joining save errors.
+	if result.StopReason == agent.StopError {
+		if err := a.approvalError(); err != nil {
+			runErr = err
+			result.StopReason = agent.StopCanceled
+			if errors.Is(err, context.DeadlineExceeded) {
+				result.StopReason = agent.StopTimeout
+			}
+		}
+	}
 	history.ClearRuntimeInjections()
 	if path == "" {
 		return result, runErr

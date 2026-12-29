@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -12,36 +14,75 @@ import (
 	"github.com/mars/marspi-cli/internal/slash"
 )
 
-type commandMenu struct {
+type suggestion struct{ label, value string }
+
+type completionMenu struct {
 	prefix   string
-	matches  []slash.Command
+	matches  []suggestion
 	selected int
 	rows     int
+	files    bool
+	notice   string
 }
 
-// Only offer replacement of a whole command token with the cursor at its end.
-func (m *Model) syncCommands() {
-	if m.running || m.inConfirm() || m.ta.LineCount() != 1 {
-		m.menu = commandMenu{}
-		return
+// Only replace tokens at the end of the draft. In particular, never replace
+// the rest of a line when editing in the middle of a prompt.
+func (m *Model) completionPrefix(input string) string {
+	if m.running || m.inConfirm() || m.ta.Line() != m.ta.LineCount()-1 {
+		return ""
 	}
-	input := m.ta.Value()
-	if !strings.HasPrefix(input, "/") || strings.Contains(input, " ") {
-		m.menu = commandMenu{}
-		return
-	}
+	line := input[strings.LastIndexByte(input, '\n')+1:]
 	info := m.ta.LineInfo()
-	if info.StartColumn+info.ColumnOffset != utf8.RuneCountInString(input) {
-		m.menu = commandMenu{}
+	if info.StartColumn+info.ColumnOffset != utf8.RuneCountInString(line) {
+		return ""
+	}
+	if strings.HasPrefix(strings.TrimSpace(input), "/") {
+		if m.ta.LineCount() == 1 && !strings.Contains(input, " ") {
+			return input
+		}
+		return ""
+	}
+	if i := strings.LastIndexFunc(line, unicode.IsSpace); i >= 0 {
+		_, size := utf8.DecodeRuneInString(line[i:])
+		line = line[i+size:]
+	}
+	if m.session != nil && strings.HasPrefix(line, "@") && !strings.HasPrefix(line, "@@") {
+		return line
+	}
+	return ""
+}
+
+func (m *Model) syncCompletions() {
+	input := m.ta.Value()
+	m.retainFiles(input)
+	prefix := m.completionPrefix(input)
+	if prefix == m.menu.prefix {
 		return
 	}
-	if input != m.menu.prefix {
-		m.menu = commandMenu{prefix: input, matches: slash.Match(input)}
+	m.menu = completionMenu{prefix: prefix}
+	if strings.HasPrefix(prefix, "@") {
+		m.menu.suggestFiles(m.index)
+		return
+	}
+	for _, cmd := range slash.Match(prefix) {
+		value := cmd.Name
+		if cmd.TakesArgs {
+			value += " "
+		}
+		label := fmt.Sprintf("%-11s %-4s %s", cmd.Name, cmd.Alias, cmd.Description())
+		m.menu.matches = append(m.menu.matches, suggestion{label: label, value: value})
 	}
 }
 
-func (m *Model) commandKey(key tea.KeyMsg) bool {
-	if m.menu.rows == 0 || key.Alt {
+func (m *Model) completionKey(key tea.KeyMsg) bool {
+	if key.Alt {
+		return false
+	}
+	if m.menu.notice != "" && key.Type == tea.KeyEsc {
+		m.menu = completionMenu{prefix: m.menu.prefix}
+		return true
+	}
+	if m.menu.rows == 0 {
 		return false
 	}
 	n := len(m.menu.matches)
@@ -52,15 +93,16 @@ func (m *Model) commandKey(key tea.KeyMsg) bool {
 		m.menu.selected = (m.menu.selected + 1) % n
 	case tea.KeyTab, tea.KeyEsc:
 		if key.Type == tea.KeyTab {
-			command := m.menu.matches[m.menu.selected]
-			value := command.Name
-			if command.TakesArgs {
-				value += " "
+			value := m.menu.matches[m.menu.selected].value
+			if m.menu.files {
+				if !slices.Contains(m.selectedFiles, value) {
+					m.selectedFiles = append(m.selectedFiles, value)
+				}
+				value = fileToken(value) + " "
 			}
-			m.ta.SetValue(value)
+			m.ta.SetValue(strings.TrimSuffix(m.ta.Value(), m.menu.prefix) + value)
 		}
-		// Suppress this exact prefix until the next edit, even across resizes.
-		m.menu = commandMenu{prefix: m.ta.Value()}
+		m.menu = completionMenu{prefix: m.completionPrefix(m.ta.Value())}
 		m.adjustInputHeight()
 	default:
 		return false
@@ -68,22 +110,25 @@ func (m *Model) commandKey(key tea.KeyMsg) bool {
 	return true
 }
 
-func (m commandMenu) render(width int) string {
+func (m completionMenu) render(width int) string {
 	start := max(0, m.selected-m.rows+1)
 	var b strings.Builder
 	for i := start; i < start+m.rows; i++ {
-		cmd := m.matches[i]
 		marker, style := "  ", replDimStyle
 		if i == m.selected {
 			marker, style = "› ", replUserStyle
 		}
-		line := fmt.Sprintf("%s%-11s %-4s %s", marker, cmd.Name, cmd.Alias, cmd.Description())
+		line := marker + m.matches[i].label
 		b.WriteString(style.Render(ansi.Truncate(line, width-1, "…")))
 		b.WriteByte('\n')
 	}
 	return b.String()
 }
 
-func (m commandMenu) hint(width int) string {
-	return ansi.Truncate(fmt.Sprintf("%d/%d  %s", m.selected+1, len(m.matches), i18n.T("cli.completion")), width-1, "…")
+func (m completionMenu) hint(width int) string {
+	key := "cli.completion"
+	if m.files {
+		key = "files.completion"
+	}
+	return ansi.Truncate(fmt.Sprintf("%d/%d  %s", m.selected+1, len(m.matches), i18n.T(key)), width-1, "…")
 }

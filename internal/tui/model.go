@@ -19,7 +19,7 @@ const (
 	replStatusRows   = 1
 )
 
-const replHelpHint = "Enter send · / commands · Ctrl+B thought · PgUp/PgDn scroll · Esc stop"
+const replHelpHint = "Enter send · / commands · @ files · Ctrl+B thought · PgUp/PgDn scroll · Esc stop"
 
 // Cursor 风格密度：thinking / tool 默认折叠，突出最终 Output。
 const (
@@ -40,13 +40,15 @@ type Model struct {
 	session *runtime.Session
 	header  string
 
-	vp        viewport.Model
-	ta        textarea.Model
-	menu      commandMenu
-	histItems []HistoryItem
-	live      map[string]*liveStream
-	width     int
-	height    int
+	vp            viewport.Model
+	ta            textarea.Model
+	menu          completionMenu
+	index         *fileIndex
+	selectedFiles []string
+	histItems     []HistoryItem
+	live          map[string]*liveStream
+	width         int
+	height        int
 
 	eventCh    chan ui.Event
 	autoScroll bool
@@ -108,6 +110,8 @@ func (m *Model) adjustInputHeight() {
 }
 
 func (m *Model) resizeViewport() {
+	m.syncCompletions()
+	m.menu.rows = 0
 	if m.width == 0 || m.height == 0 {
 		return
 	}
@@ -116,8 +120,6 @@ func (m *Model) resizeViewport() {
 	if m.inConfirm() {
 		footer += replConfirmPanelRows
 	}
-	m.syncCommands()
-	m.menu.rows = 0
 	if m.width >= 16 {
 		m.menu.rows = min(5, len(m.menu.matches), max(0, m.height-footer-4))
 	}

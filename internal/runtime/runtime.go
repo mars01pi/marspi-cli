@@ -3,11 +3,13 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/events"
+	"github.com/mars/marspi-cli/internal/filecontext"
 	sessionfile "github.com/mars/marspi-cli/internal/session"
 	"github.com/mars/marspi-core/agent"
 	"github.com/mars/marspi-core/agentctx"
@@ -103,14 +105,24 @@ func (session *Session) Subscribe(handler events.Handler) func() {
 }
 
 func (session *Session) Submit(parent context.Context, input string) (<-chan Outcome, error) {
-	return session.submit(parent, input, true)
+	return session.submit(parent, input, true, nil)
+}
+
+// ProjectFiles lists candidates without reading their contents.
+func (session *Session) ProjectFiles(ctx context.Context) ([]string, error) {
+	return filecontext.List(ctx, session.cfg.ProjectRoot)
+}
+
+// SubmitWithFiles attaches only explicitly selected project paths for this task.
+func (session *Session) SubmitWithFiles(parent context.Context, input string, paths []string) (<-chan Outcome, error) {
+	return session.submit(parent, input, true, slices.Clone(paths))
 }
 
 func (session *Session) SubmitPrompt(parent context.Context, input string) (<-chan Outcome, error) {
-	return session.submit(parent, input, false)
+	return session.submit(parent, input, false, nil)
 }
 
-func (session *Session) submit(parent context.Context, input string, commands bool) (<-chan Outcome, error) {
+func (session *Session) submit(parent context.Context, input string, commands bool, files []string) (<-chan Outcome, error) {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if session.closed {
@@ -128,7 +140,7 @@ func (session *Session) submit(parent context.Context, input string, commands bo
 		unsubscribe := session.runner.Events.Subscribe(func(event agent.Event) {
 			session.events.Accept(ctx, event)
 		})
-		outcome := session.execute(ctx, input, commands)
+		outcome := session.execute(ctx, input, commands, files)
 		unsubscribe()
 		session.events.Finish(outcome.Result, outcome.Err)
 		cancel()
@@ -142,7 +154,7 @@ func (session *Session) submit(parent context.Context, input string, commands bo
 	return result, nil
 }
 
-func (session *Session) execute(ctx context.Context, input string, commands bool) Outcome {
+func (session *Session) execute(ctx context.Context, input string, commands bool, files []string) Outcome {
 	if err := ctx.Err(); err != nil {
 		return Outcome{Err: err}
 	}
@@ -151,10 +163,17 @@ func (session *Session) execute(ctx context.Context, input string, commands bool
 			return Outcome{Err: err}
 		}
 	}
+	attachment, err := filecontext.Load(ctx, session.cfg.ProjectRoot, files)
+	if err != nil {
+		return Outcome{Err: err}
+	}
 	if session.router != nil {
 		if err := session.router.RouteContext(ctx, input, session.history.ToolFingerprint(10)); err != nil {
 			return Outcome{Err: err}
 		}
+	}
+	if attachment != "" {
+		session.history.InjectUser(attachment)
 	}
 	prompt := input + ", Current date: " + time.Now().Format("2006-01-02 15:04:05")
 	result, err := session.runSession(ctx, session.history, session.path, prompt)

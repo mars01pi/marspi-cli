@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/ui"
 )
 
@@ -144,8 +147,13 @@ func (m *Model) View() string {
 	}
 
 	status := m.statusBar
-	if m.menu.rows > 0 {
+	switch {
+	case m.menu.rows > 0:
 		status = m.menu.hint(m.width)
+	case m.menu.notice != "":
+		status = ansi.Truncate(m.menu.notice, max(1, m.width-1), "…")
+	case len(m.selectedFiles) > 0:
+		status = ansi.Truncate(fmt.Sprintf(i18n.T("files.attached"), len(m.selectedFiles)), max(1, m.width-1), "…")
 	}
 	if m.running && m.spinText != "" {
 		frame := replSpinnerFrames[m.spinIdx%len(replSpinnerFrames)]

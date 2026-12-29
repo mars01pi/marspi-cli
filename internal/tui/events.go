@@ -251,6 +251,8 @@ func (m *Model) finishAgent() {
 		m.endConfirm(false)
 	}
 	m.flushAllLiveStreams()
+	// The user may have started another draft while this task was running.
+	m.resizeViewport()
 	// 保留最后一轮 token 状态，比立刻盖回 help hint 更有用。
 	if !strings.HasPrefix(m.statusBar, "round ") {
 		m.statusBar = replHelpHint

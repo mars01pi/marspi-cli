@@ -63,9 +63,10 @@ type Session struct {
 }
 
 type task struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	approvalErr error // guarded by Session.mu
 }
 
 func New(options Options) (*Session, error) {
@@ -174,9 +175,12 @@ func (session *Session) Close() {
 	session.mu.Lock()
 	session.closed = true
 	active := session.active
+	if active != nil {
+		// As in Cancel, keep approvals serialized with cancellation.
+		active.cancel()
+	}
 	session.mu.Unlock()
 	if active != nil {
-		active.cancel()
 		<-active.done
 	}
 	session.mu.Lock()

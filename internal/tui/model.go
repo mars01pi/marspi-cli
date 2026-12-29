@@ -28,8 +28,6 @@ const (
 	replToolOKPreviewMax = 0 // 成功默认不展开结果
 )
 
-const replConfirmPanelRows = 4
-
 var replSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type agentEventMsg struct{ ev ui.Event }
@@ -53,11 +51,12 @@ type Model struct {
 	eventCh    chan ui.Event
 	autoScroll bool
 
-	running    bool
-	spinIdx    int
-	spinText   string
-	confirmMsg string
-	confirmID  uint64
+	running     bool
+	spinIdx     int
+	spinText    string
+	confirmView viewport.Model
+	confirmMsg  string
+	confirmID   uint64
 
 	statusBar string
 	quitting  bool
@@ -117,14 +116,16 @@ func (m *Model) resizeViewport() {
 	}
 	// header(1) + input border(2) + status(1) + gaps(2)
 	footer := m.inputLineCount() + replStatusRows + 5
+	minHistory := 4
 	if m.inConfirm() {
-		footer += replConfirmPanelRows
+		footer = m.inputLineCount() + 4 + m.layoutConfirm()
+		minHistory = 0
 	}
 	if m.width >= 16 {
 		m.menu.rows = min(5, len(m.menu.matches), max(0, m.height-footer-4))
 	}
 	m.vp.Width = m.width - 2
-	height := max(4, m.height-footer-m.menu.rows)
+	height := max(minHistory, m.height-footer-m.menu.rows)
 	if m.vp.Height != height {
 		m.vp.Height = height
 		if m.autoScroll {

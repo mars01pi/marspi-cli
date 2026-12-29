@@ -344,6 +344,21 @@ func (p *Printer) PromptApply(message string) bool {
 	if p.hooks != nil && p.hooks.Confirm != nil {
 		return p.hooks.Confirm(message)
 	}
+	if title, details, ok := strings.Cut(message, "\n"); ok {
+		p.Raw(C(title, Yellow) + "\n")
+		for line := range strings.SplitSeq(details, "\n") {
+			switch {
+			case strings.HasPrefix(line, "+"):
+				line = C(line, Green)
+			case strings.HasPrefix(line, "-"):
+				line = C(line, Red)
+			case strings.HasPrefix(line, "@@"):
+				line = C(line, Cyan)
+			}
+			p.Raw(line + "\n")
+		}
+		message = i18n.T("approval.title")
+	}
 	for {
 		p.Raw(fmt.Sprintf("%s%s [y/n]: %s", Yellow, message, Reset))
 		line, err := p.ReadLine()

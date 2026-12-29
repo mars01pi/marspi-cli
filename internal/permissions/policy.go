@@ -176,6 +176,10 @@ func (policy Policy) confirm(toolName, reason string) bool {
 	return policy.Approve(fmt.Sprintf("Allow %s (%s)?", toolName, reason))
 }
 
+type changeConfirmer interface {
+	ConfirmChange(map[string]any, func(string) bool) bool
+}
+
 type guardedTool struct {
 	inner  coretool.Tool
 	policy Policy
@@ -199,6 +203,9 @@ func (tool *guardedTool) Confirm(args map[string]any) bool {
 	case Allow:
 		return true
 	case Ask:
+		if change, ok := tool.inner.(changeConfirmer); ok && tool.policy.Mode == WorkspaceWrite {
+			return change.ConfirmChange(args, tool.policy.Approve)
+		}
 		return tool.policy.confirm(tool.Name(), reason)
 	default:
 		return false

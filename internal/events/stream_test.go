@@ -97,3 +97,20 @@ func TestTaskOutcomesAndSubscription(t *testing.T) {
 		t.Fatal("callback remained subscribed")
 	}
 }
+
+func TestToolStartKeepsOriginalArguments(t *testing.T) {
+	var stream Stream
+	var received map[string]any
+	stream.Subscribe(func(event Event) {
+		if event.Type == agent.EventToolStart {
+			received = event.ToolArgs
+		}
+	})
+	stream.Start()
+	args := map[string]any{"path": "example"}
+	stream.Accept(t.Context(), agent.Event{Type: agent.EventToolStart, ToolName: "write", ToolArgs: args})
+	args["per-call data"] = true
+	if len(received) != 1 || received["path"] != "example" {
+		t.Fatalf("changed start event: %v", received)
+	}
+}

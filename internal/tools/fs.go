@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -104,18 +105,16 @@ func (t *writeTool) Params() []Param {
 }
 func (t *writeTool) Preview(args map[string]any) string {
 	s, _ := argStr(args, "path")
-	return truncate(s, t.PreviewWidth())
+	return truncate(displayLine(s), t.PreviewWidth())
+}
+func (t *writeTool) ConfirmChange(args map[string]any, approve func(string) bool) bool {
+	return t.c.confirmChange(t.Name(), args, approve)
 }
 func (t *writeTool) Run(args map[string]any) Result {
-	path, _ := argStr(args, "path")
-	content, _ := argStr(args, "content")
-	if e := validateFilePath(t.c.root, path); e != "" {
-		return Fail("write " + path + " error: " + e)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		return Fail("write " + path + " error: " + err.Error())
-	}
-	return OK("write " + itoa(len(content)) + "byte to " + path + " ok")
+	return t.RunCtx(context.Background(), ExecutionMeta{}, args)
+}
+func (t *writeTool) RunCtx(ctx context.Context, _ ExecutionMeta, args map[string]any) Result {
+	return t.c.applyChange(ctx, t.Name(), args)
 }
 
 // editTool 精确字符串替换。
@@ -138,50 +137,19 @@ func (t *editTool) Params() []Param {
 }
 func (t *editTool) Preview(args map[string]any) string {
 	s, _ := argStr(args, "path")
-	return truncate(s, t.PreviewWidth())
-}
-func (t *editTool) Before(args map[string]any) {
-	old, _ := argStr(args, "old")
-	nw, _ := argStr(args, "new")
-	path, _ := argStr(args, "path")
-	if old != "" && nw != "" {
-		t.c.console.Diff(old, nw, path)
-	}
+	return truncate(displayLine(s), t.PreviewWidth())
 }
 func (t *editTool) Confirm(args map[string]any) bool {
-	path, _ := argStr(args, "path")
-	return t.c.console.PromptApply("Edit " + path + " (y or n)?")
+	return t.ConfirmChange(args, t.c.console.PromptApply)
+}
+func (t *editTool) ConfirmChange(args map[string]any, approve func(string) bool) bool {
+	return t.c.confirmChange(t.Name(), args, approve)
 }
 func (t *editTool) Run(args map[string]any) Result {
-	path, _ := argStr(args, "path")
-	old, _ := argStr(args, "old")
-	nw, _ := argStr(args, "new")
-	if e := validateFilePath(t.c.root, path); e != "" {
-		return Fail("edit error: " + e)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Fail("edit error: " + err.Error())
-	}
-	text := string(data)
-	if !strings.Contains(text, old) {
-		return Fail("edit error: old_string not found")
-	}
-	count := strings.Count(text, old)
-	all := argBool(args, "all")
-	if !all && count > 1 {
-		return Fail("error: old_string appears " + itoa(count) + " times, must be unique (use all=true)")
-	}
-	var out string
-	if all {
-		out = strings.ReplaceAll(text, old, nw)
-	} else {
-		out = strings.Replace(text, old, nw, 1)
-	}
-	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
-		return Fail("edit error: " + err.Error())
-	}
-	return OK("edit " + path + " ok")
+	return t.RunCtx(context.Background(), ExecutionMeta{}, args)
+}
+func (t *editTool) RunCtx(ctx context.Context, _ ExecutionMeta, args map[string]any) Result {
+	return t.c.applyChange(ctx, t.Name(), args)
 }
 
 // searchTool 用 glob 查找文件。

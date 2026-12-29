@@ -111,10 +111,14 @@ func newAppWithIO(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root
 		parsedMode = permissions.Legacy
 	}
 	source := registry
+	approve := console.PromptApply
+	if nonInteractive {
+		approve = nil
+	}
 	registry = permissions.WrapRegistry(source, console, permissions.Policy{
 		Mode:    parsedMode,
 		Root:    cfg.ProjectRoot,
-		Approve: console.PromptApply,
+		Approve: approve,
 	})
 
 	var provider llm.Provider = llm.NewProvider(cfg.Model, cfg.APIURL, cfg.APIKey)

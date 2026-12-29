@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/runtime"
 	"github.com/mars/marspi-cli/internal/ui"
 )
@@ -14,6 +15,7 @@ import (
 func (m *Model) inConfirm() bool { return m.confirmID != 0 }
 
 func (m *Model) beginConfirm(message string, id uint64) {
+	m.resetConfirmView()
 	m.confirmMsg = message
 	m.confirmID = id
 	m.ta.Reset()
@@ -22,12 +24,14 @@ func (m *Model) beginConfirm(message string, id uint64) {
 	m.ta.Prompt = "? "
 	m.ta.Placeholder = "y or n"
 	m.ta.Focus()
-	m.statusBar = "Confirm · Y allow · N/Esc deny · Ctrl+C cancel"
-	m.pushHist("confirm", message)
+	m.statusBar = i18n.T("approval.keys")
+	title, _, _ := strings.Cut(message, "\n")
+	m.pushHist("confirm", title)
 	m.resizeViewport()
 }
 
 func (m *Model) endConfirm(restoreStatus bool) {
+	m.resetConfirmView()
 	m.confirmMsg = ""
 	m.confirmID = 0
 	m.ta.Reset()
@@ -54,7 +58,7 @@ func (m *Model) handleConfirmSubmit() (tea.Model, tea.Cmd) {
 	case "n", "no":
 		return m.answerConfirm(false)
 	default:
-		m.statusBar = "Type y or n, then Enter"
+		m.statusBar = i18n.T("approval.answer")
 		return m, nil
 	}
 }
@@ -171,6 +175,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.loadFiles(), cmd)
 
 	case tea.MouseMsg:
+		if m.inConfirm() {
+			switch msg.Type {
+			case tea.MouseWheelUp:
+				m.confirmView.ScrollUp(3)
+			case tea.MouseWheelDown:
+				m.confirmView.ScrollDown(3)
+			}
+			return m, nil
+		}
 		if msg.Type == tea.MouseWheelUp {
 			return m.scrollHistory(true, 3)
 		}
@@ -180,6 +193,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		if m.confirmID != 0 {
+			if m.confirmScroll(msg.Type) {
+				return m, nil
+			}
 			switch strings.ToLower(msg.String()) {
 			case "ctrl+c":
 				m.session.Cancel()

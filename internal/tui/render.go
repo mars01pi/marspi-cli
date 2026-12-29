@@ -31,45 +31,6 @@ var (
 	replThinkSumStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("243")).Italic(true)
 )
 
-// Cursor 风格密度：thinking / tool 默认折叠，突出最终 Output。
-func wrapConfirmText(text string, width int) string {
-	if width < 20 {
-		width = 20
-	}
-	words := strings.Fields(text)
-	if len(words) == 0 {
-		return text
-	}
-	var lines []string
-	var line strings.Builder
-	for _, w := range words {
-		if line.Len() == 0 {
-			line.WriteString(w)
-			continue
-		}
-		if line.Len()+1+len(w) > width {
-			lines = append(lines, line.String())
-			line.Reset()
-			line.WriteString(w)
-		} else {
-			line.WriteByte(' ')
-			line.WriteString(w)
-		}
-	}
-	if line.Len() > 0 {
-		lines = append(lines, line.String())
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *Model) renderConfirmPanel() string {
-	title := replWarnStyle.Bold(true).Render("⚠  Confirm action")
-	body := replDimStyle.Render(wrapConfirmText(m.confirmMsg, m.width-8))
-	hint := replDimStyle.Render("  Y / Enter = allow    N / Esc = deny")
-	inner := title + "\n" + body + "\n" + hint
-	return replConfirmBoxStyle.Width(m.width - 2).Render(inner)
-}
-
 func indentStyledLines(style lipgloss.Style, text string, markdown bool) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -127,10 +88,16 @@ func (m *Model) View() string {
 	}
 
 	var b strings.Builder
-	b.WriteString(replDimStyle.Render(m.header))
+	header := m.header
+	if m.inConfirm() {
+		header = ansi.Truncate(header, max(1, m.width), "…")
+	}
+	b.WriteString(replDimStyle.Render(header))
 	b.WriteString("\n")
-	b.WriteString(m.vp.View())
-	b.WriteString("\n")
+	if m.vp.Height > 0 {
+		b.WriteString(m.vp.View())
+		b.WriteString("\n")
+	}
 
 	if m.menu.rows > 0 {
 		b.WriteString(m.menu.render(m.width))
@@ -155,7 +122,9 @@ func (m *Model) View() string {
 	case len(m.selectedFiles) > 0:
 		status = ansi.Truncate(fmt.Sprintf(i18n.T("files.attached"), len(m.selectedFiles)), max(1, m.width-1), "…")
 	}
-	if m.running && m.spinText != "" {
+	if m.inConfirm() {
+		status = ansi.Truncate(status, max(1, m.width-1), "…")
+	} else if m.running && m.spinText != "" {
 		frame := replSpinnerFrames[m.spinIdx%len(replSpinnerFrames)]
 		status = replSpinStyle.Render(frame) + " " + replSpinStyle.Render(m.spinText) + "  ·  " + status
 	}

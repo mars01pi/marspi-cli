@@ -5,6 +5,19 @@ package i18n
 type pair struct{ zh, en string }
 
 var dict = map[string]pair{
+	"approval.title":                {"确认操作", "Confirm action"},
+	"approval.keys":                 {"Y 允许 · N/Esc 拒绝 · Ctrl+C 取消任务", "Y allow · N/Esc deny · Ctrl+C cancel"},
+	"approval.answer":               {"请输入 y 或 n，再按 Enter", "Type y or n, then Enter"},
+	"diff.stale":                    {"审批期间文件发生变化，请重新检查后再试", "File changed during approval. Review and retry."},
+	"diff.create":                   {"新建文件 %s？", "Create %s?"},
+	"diff.overwrite":                {"覆盖文件 %s？", "Overwrite %s?"},
+	"diff.edit":                     {"编辑文件 %s？", "Edit %s?"},
+	"diff.unchanged":                {"文件内容无变化", "No content changes"},
+	"diff.large":                    {"文件较大，省略预览（%d → %d 字节）", "Large file, preview omitted (%d → %d bytes)"},
+	"diff.binary":                   {"非文本文件，省略预览（%d → %d 字节）", "Binary file, preview omitted (%d → %d bytes)"},
+	"diff.unavailable":              {"无法生成预览", "Preview unavailable"},
+	"diff.partial":                  {"仅显示部分差异，批准后将应用全部修改", "Partial preview. Approval applies the entire change."},
+	"diff.omitted":                  {"… 已省略 %d 行", "… %d lines omitted"},
 	"tool.call":                     {"工具调用", "Tool call"},
 	"tool.result.ok":                {"成功应用", "Applied successfully"},
 	"tool.result.fail":              {"执行失败", "Execution failed"},

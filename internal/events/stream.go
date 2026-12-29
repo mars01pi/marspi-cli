@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,9 @@ func (stream *Stream) Accept(ctx context.Context, raw agent.Event) {
 	}
 	event.TurnID = current.id
 	switch raw.Type {
+	case agent.EventToolStart:
+		// Tools may use the call map for transient data between Confirm and Run.
+		event.ToolArgs = maps.Clone(raw.ToolArgs)
 	case agent.EventToolEnd:
 		event.Status, event.ExitCode = toolresult.FromEvent(raw, ctx.Err())
 	case agent.EventMessageStart, agent.EventMessageDelta, agent.EventMessageEnd:

@@ -67,6 +67,12 @@ func (m *Model) submit() (tea.Model, tea.Cmd) {
 	if input == "" {
 		return m, nil
 	}
+	files := m.selectedFiles
+	m.selectedFiles = nil
+	if m.index != nil {
+		m.index.cancel()
+		m.index = nil
+	}
 	m.ta.Reset()
 	m.ta.SetHeight(replInputMinRows)
 	m.resizeViewport()
@@ -76,7 +82,7 @@ func (m *Model) submit() (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	m.pushUserInput(input)
-	done, err := m.session.Submit(m.ctx, input)
+	done, err := m.session.SubmitWithFiles(m.ctx, input, files)
 	if err != nil {
 		m.pushHist("error", err.Error())
 		return m, nil
@@ -142,12 +148,16 @@ func (m *Model) scrollHistory(up bool, lines int) (tea.Model, tea.Cmd) {
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case filesLoaded:
+		m.receiveFiles(msg)
+		return m, nil
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
 		m.ta.SetWidth(msg.Width - 4)
 		m.resizeViewport()
-		return m, nil
+		return m, m.loadFiles()
 
 	case tickMsg:
 		if m.running && m.spinText != "" {
@@ -157,7 +167,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.tickCmd()
 
 	case agentEventMsg:
-		return m, m.drainAgentEvents(msg.ev)
+		cmd := m.drainAgentEvents(msg.ev)
+		return m, tea.Batch(m.loadFiles(), cmd)
 
 	case tea.MouseMsg:
 		if msg.Type == tea.MouseWheelUp {
@@ -188,7 +199,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
-		if !m.running && m.commandKey(msg) {
+		if !m.running && m.completionKey(msg) {
 			return m, nil
 		}
 
@@ -236,5 +247,5 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	m.adjustInputHeight()
-	return m, cmd
+	return m, tea.Batch(m.loadFiles(), cmd)
 }

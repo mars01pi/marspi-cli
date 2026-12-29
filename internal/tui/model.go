@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -20,7 +19,7 @@ const (
 	replStatusRows   = 1
 )
 
-const replHelpHint = "Enter send · Ctrl+B thought · PgUp/PgDn scroll · Esc stop"
+const replHelpHint = "Enter send · / commands · Ctrl+B thought · PgUp/PgDn scroll · Esc stop"
 
 // Cursor 风格密度：thinking / tool 默认折叠，突出最终 Output。
 const (
@@ -43,6 +42,7 @@ type Model struct {
 
 	vp        viewport.Model
 	ta        textarea.Model
+	menu      commandMenu
 	histItems []HistoryItem
 	live      map[string]*liveStream
 	width     int
@@ -89,7 +89,7 @@ func New(ctx context.Context, active *runtime.Session, header string) *Model {
 }
 
 func (m *Model) inputLineCount() int {
-	n := strings.Count(m.ta.Value(), "\n") + 1
+	n := m.ta.LineCount()
 	if n < replInputMinRows {
 		return replInputMinRows
 	}
@@ -116,12 +116,19 @@ func (m *Model) resizeViewport() {
 	if m.inConfirm() {
 		footer += replConfirmPanelRows
 	}
-	vpH := m.height - footer
-	if vpH < 4 {
-		vpH = 4
+	m.syncCommands()
+	m.menu.rows = 0
+	if m.width >= 16 {
+		m.menu.rows = min(5, len(m.menu.matches), max(0, m.height-footer-4))
 	}
 	m.vp.Width = m.width - 2
-	m.vp.Height = vpH
+	height := max(4, m.height-footer-m.menu.rows)
+	if m.vp.Height != height {
+		m.vp.Height = height
+		if m.autoScroll {
+			m.vp.GotoBottom()
+		}
+	}
 }
 
 func (m *Model) Post(event ui.Event) {

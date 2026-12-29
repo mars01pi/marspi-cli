@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/mars/marspi-cli/internal/slash"
+)
 
 func TestParseDevflowRequest(t *testing.T) {
 	tests := []struct {
@@ -26,7 +30,11 @@ func TestParseDevflowRequest(t *testing.T) {
 		{"/other", false, "", "", false, "", false},
 	}
 	for _, tc := range tests {
-		got, ok := parseDevflowRequest(tc.in)
+		name, args := slash.Parse(tc.in)
+		if tc.ok && name != slash.DevFlow {
+			t.Fatalf("wrong command for %q: %s", tc.in, name)
+		}
+		got, ok := parseDevflowArgs(args)
 		if ok != tc.ok {
 			t.Fatalf("%q: ok=%v want %v", tc.in, ok, tc.ok)
 		}

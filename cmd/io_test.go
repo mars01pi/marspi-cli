@@ -252,3 +252,30 @@ func TestCancelPlainApprovalPreventsWrite(t *testing.T) {
 		t.Fatalf("reopen exit=%d diagnostics=%q", code, diagnostics)
 	}
 }
+
+func TestPlainSlashHelpAndLiteralPrompts(t *testing.T) {
+	t.Setenv("MARS_PLAIN", "1")
+	cfg := ioTestConfig(t.TempDir())
+	var out bytes.Buffer
+	input := strings.NewReader("/h\n/s\n/goal old\n/new project\n/unknown\n/q\n")
+	app := NewAppWithIO(cfg, input, &out, &out)
+	defer app.Close()
+	var prompts []string
+	app.runner.Model = llm.ModelFunc(func(_ context.Context, req llm.GenerateRequest, _ llm.StreamHandler) (llm.Response, error) {
+		msg := req.Messages[len(req.Messages)-1]["content"].(string)
+		prompt, _, _ := strings.Cut(msg, ", Current date:")
+		prompts = append(prompts, prompt)
+		return llm.Response{Content: "done", FinishReason: "stop"}, nil
+	})
+	if err := app.RunSession(""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/h or /help", "/s or /stop", "/sv or /supervise", "No task running.", "/goal is deprecated."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %q", want, out.String())
+		}
+	}
+	if len(prompts) != 2 || prompts[0] != "/new project" || prompts[1] != "/unknown" {
+		t.Fatalf("literal prompts=%q", prompts)
+	}
+}

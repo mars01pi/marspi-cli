@@ -129,6 +129,9 @@ func (m *Model) View() string {
 	b.WriteString(m.vp.View())
 	b.WriteString("\n")
 
+	if m.menu.rows > 0 {
+		b.WriteString(m.menu.render(m.width))
+	}
 	if m.inConfirm() {
 		b.WriteString(m.renderConfirmPanel())
 		b.WriteString("\n")
@@ -141,6 +144,9 @@ func (m *Model) View() string {
 	}
 
 	status := m.statusBar
+	if m.menu.rows > 0 {
+		status = m.menu.hint(m.width)
+	}
 	if m.running && m.spinText != "" {
 		frame := replSpinnerFrames[m.spinIdx%len(replSpinnerFrames)]
 		status = replSpinStyle.Render(frame) + " " + replSpinStyle.Render(m.spinText) + "  ·  " + status

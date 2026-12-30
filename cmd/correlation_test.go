@@ -11,7 +11,7 @@ import (
 )
 
 func TestInterleavedAgentOutputAndToolCompletion(t *testing.T) {
-	model := tui.New(t.Context(), nil, "test")
+	model := tui.New(t.Context(), nil, tui.Workspace{})
 	var stream events.Stream
 	stream.Subscribe(func(event events.Event) {
 		ui.RenderAgentEvent(func(output ui.Event) {
@@ -47,7 +47,7 @@ func TestInterleavedAgentOutputAndToolCompletion(t *testing.T) {
 }
 
 func TestBlockingFallbackDiscardsPartialStream(t *testing.T) {
-	model := tui.New(t.Context(), nil, "test")
+	model := tui.New(t.Context(), nil, tui.Workspace{})
 	event := events.Event{MessageID: "one"}
 	event.Type = agent.EventMessageDelta
 	event.DeltaField = agent.DeltaContent

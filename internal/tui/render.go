@@ -1,20 +1,16 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
-
-	"github.com/mars/marspi-cli/internal/i18n"
-	"github.com/mars/marspi-cli/internal/ui"
 )
 
 var (
-	replUserStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Bold(true)
+	accentStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("209")).Bold(true)
+	replUserStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("81")).Bold(true)
 	replSecStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Bold(true)
-	replDimStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	replDimStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	replOutStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
 	replThinkStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	replToolStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
@@ -23,22 +19,17 @@ var (
 	replWarnStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	replDebugStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("243")).Italic(true)
 	replSpinStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
-	replBarStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Background(lipgloss.Color("235"))
-	replBoxStyle        = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240"))
+	replBoxStyle        = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("67")).Padding(0, 1)
 	replConfirmBoxStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(0, 1)
 	replBoldStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Bold(true)
 	replCodeStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
 	replThinkSumStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("243")).Italic(true)
 )
 
-func indentStyledLines(style lipgloss.Style, text string, markdown bool) string {
+func indentStyledLines(style lipgloss.Style, text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		if markdown {
-			lines[i] = "  " + ui.RenderInlineMarkdown(line, style, replBoldStyle, replCodeStyle)
-		} else {
-			lines[i] = "  " + style.Render(line)
-		}
+		lines[i] = "  " + style.Render(line)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -48,11 +39,11 @@ func (m *Model) styleLine(style, text string) string {
 	case "section":
 		return replSecStyle.Render("• " + text)
 	case "thinking":
-		return indentStyledLines(replThinkStyle, text, false)
+		return indentStyledLines(replThinkStyle, text)
 	case "thinking-summary":
 		return replThinkSumStyle.Render(text)
 	case "output":
-		return indentStyledLines(replOutStyle, text, true)
+		return new(markdownBlock).render(text)
 	case "tool":
 		return replToolStyle.Render(text)
 	case "tool-ok":
@@ -64,9 +55,9 @@ func (m *Model) styleLine(style, text string) string {
 	case "debug":
 		return replDebugStyle.Render("◦ debug  " + text)
 	case "user-label":
-		return replUserStyle.Render(text)
+		return replUserStyle.Render("❯ " + text)
 	case "user":
-		return replOutStyle.Render(text)
+		return indentStyledLines(replOutStyle, text)
 	case "error":
 		return replErrStyle.Render("✗ " + text)
 	case "success":
@@ -88,15 +79,15 @@ func (m *Model) View() string {
 	}
 
 	var b strings.Builder
-	header := m.header
-	if m.inConfirm() {
-		header = ansi.Truncate(header, max(1, m.width), "…")
-	}
-	b.WriteString(replDimStyle.Render(header))
-	b.WriteString("\n")
+	b.WriteString(m.titleBar())
+	b.WriteString(strings.Repeat("\n", 1+m.headerGap()))
 	if m.vp.Height > 0 {
-		b.WriteString(m.vp.View())
-		b.WriteString("\n")
+		if len(m.histItems) == 0 && len(m.live) == 0 && !m.inConfirm() {
+			b.WriteString(m.welcome())
+		} else {
+			b.WriteString(m.vp.View())
+		}
+		b.WriteByte('\n')
 	}
 
 	if m.menu.rows > 0 {
@@ -113,21 +104,6 @@ func (m *Model) View() string {
 		b.WriteString("\n")
 	}
 
-	status := m.statusBar
-	switch {
-	case m.menu.rows > 0:
-		status = m.menu.hint(m.width)
-	case m.menu.notice != "":
-		status = ansi.Truncate(m.menu.notice, max(1, m.width-1), "…")
-	case len(m.selectedFiles) > 0:
-		status = ansi.Truncate(fmt.Sprintf(i18n.T("files.attached"), len(m.selectedFiles)), max(1, m.width-1), "…")
-	}
-	if m.inConfirm() {
-		status = ansi.Truncate(status, max(1, m.width-1), "…")
-	} else if m.running && m.spinText != "" {
-		frame := replSpinnerFrames[m.spinIdx%len(replSpinnerFrames)]
-		status = replSpinStyle.Render(frame) + " " + replSpinStyle.Render(m.spinText) + "  ·  " + status
-	}
-	b.WriteString(replBarStyle.Width(m.width).Render(" " + status))
+	b.WriteString(m.footer())
 	return b.String()
 }

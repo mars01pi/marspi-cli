@@ -51,7 +51,7 @@ func fileScreen(t *testing.T) (*tui.Model, *strings.Builder) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	screen := tui.New(t.Context(), s, "test")
+	screen := tui.New(t.Context(), s, tui.Workspace{})
 	screen.Update(tea.WindowSizeMsg{Width: 110, Height: 25})
 	return screen, &sent
 }

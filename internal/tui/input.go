@@ -22,7 +22,7 @@ func (m *Model) beginConfirm(message string, id uint64) {
 	m.ta.SetHeight(replInputMinRows)
 	m.ta.SetWidth(m.width - 4)
 	m.ta.Prompt = "? "
-	m.ta.Placeholder = "y or n"
+	m.ta.Placeholder = i18n.T("tui.yn")
 	m.ta.Focus()
 	m.statusBar = i18n.T("approval.keys")
 	title, _, _ := strings.Cut(message, "\n")
@@ -30,22 +30,16 @@ func (m *Model) beginConfirm(message string, id uint64) {
 	m.resizeViewport()
 }
 
-func (m *Model) endConfirm(restoreStatus bool) {
+func (m *Model) endConfirm() {
 	m.resetConfirmView()
 	m.confirmMsg = ""
 	m.confirmID = 0
 	m.ta.Reset()
 	m.ta.SetHeight(replInputMinRows)
 	m.ta.Prompt = "❯ "
-	m.ta.Placeholder = "Message…  Enter send · Shift+Enter newline"
+	m.ta.Placeholder = i18n.T("tui.prompt")
 	m.ta.Focus()
-	if restoreStatus {
-		if m.running {
-			m.statusBar = "Running — Esc or Ctrl+C to cancel"
-		} else {
-			m.statusBar = replHelpHint
-		}
-	}
+	m.statusBar = ""
 	m.resizeViewport()
 }
 
@@ -92,8 +86,9 @@ func (m *Model) submit() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.running = true
-	m.spinText = "Running…"
-	m.statusBar = "Running — Esc or Ctrl+C to cancel"
+	m.spinText = i18n.T("tui.running")
+	m.statusBar = ""
+	m.usage = ""
 	return m, func() tea.Msg {
 		outcome := <-done
 		event := ui.Event{Kind: ui.EvDone}
@@ -108,14 +103,14 @@ func (m *Model) submit() (tea.Model, tea.Cmd) {
 func (m *Model) answerConfirm(yes bool) (tea.Model, tea.Cmd) {
 	if m.confirmID != 0 {
 		accepted := m.session.Approve(m.confirmID, yes)
-		m.endConfirm(true)
+		m.endConfirm()
 		if !accepted {
 			return m, nil
 		}
 		if yes {
-			m.pushHist("success", "Confirmed")
+			m.pushHist("success", i18n.T("tui.confirmed"))
 		} else {
-			m.pushHist("warning", "Declined")
+			m.pushHist("warning", i18n.T("tui.declined"))
 		}
 	}
 	return m, nil
@@ -160,7 +155,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.ta.SetWidth(msg.Width - 4)
-		m.resizeViewport()
+		m.adjustInputHeight()
+		m.ta, _ = m.ta.Update(msg)
+		m.rebuildViewport()
 		return m, m.loadFiles()
 
 	case tickMsg:
@@ -199,7 +196,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch strings.ToLower(msg.String()) {
 			case "ctrl+c":
 				m.session.Cancel()
-				m.endConfirm(true)
+				m.endConfirm()
 				return m, nil
 			case "y":
 				return m.answerConfirm(true)
@@ -224,9 +221,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.scrollHistory(true, m.vp.Height)
 		case "pgdown", "ctrl+d":
 			return m.scrollHistory(false, m.vp.Height)
+		case "ctrl+o":
+			m.showTools = !m.showTools
+			m.rebuildViewport()
+			return m, nil
 		case "ctrl+b":
 			if !m.toggleLastThink() {
-				m.statusBar = "No thought block to expand"
+				m.statusBar = i18n.T("tui.nothought")
 			}
 			return m, nil
 		}
@@ -235,15 +236,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch msg.String() {
 			case "esc", "ctrl+c":
 				m.session.Cancel()
-				m.pushHist("warning", "Stopping…")
+				m.pushHist("warning", i18n.T("tui.stopping"))
 				return m, nil
 			case "enter":
 				if runtime.IsStop(strings.TrimSpace(m.ta.Value())) {
 					m.session.Cancel()
 					m.ta.Reset()
-					m.pushHist("warning", "Stopping…")
-				} else {
-					m.statusBar = "Task running — Esc or /stop to cancel"
+					m.pushHist("warning", i18n.T("tui.stopping"))
+					m.adjustInputHeight()
 				}
 				return m, nil
 			}

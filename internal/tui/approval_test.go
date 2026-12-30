@@ -73,7 +73,7 @@ func newApprovalScreen(t *testing.T) *approvalScreen {
 		t.Fatal(err)
 	}
 	t.Cleanup(active.Close)
-	screen := &approvalScreen{Model: tui.New(t.Context(), active, "test"), session: active, change: change}
+	screen := &approvalScreen{Model: tui.New(t.Context(), active, tui.Workspace{}), session: active, change: change}
 	screen.Update(tea.WindowSizeMsg{Width: 100, Height: 32})
 
 	printer.SetHooks(&ui.Hooks{Silent: true, OnEvent: screen.Post, Confirm: func(message string) bool {

@@ -28,14 +28,10 @@ type completionMenu struct {
 // Only replace tokens at the end of the draft. In particular, never replace
 // the rest of a line when editing in the middle of a prompt.
 func (m *Model) completionPrefix(input string) string {
-	if m.running || m.inConfirm() || m.ta.Line() != m.ta.LineCount()-1 {
+	if m.running || m.inConfirm() || !m.atDraftEnd(input) {
 		return ""
 	}
 	line := input[strings.LastIndexByte(input, '\n')+1:]
-	info := m.ta.LineInfo()
-	if info.StartColumn+info.ColumnOffset != utf8.RuneCountInString(line) {
-		return ""
-	}
 	if strings.HasPrefix(strings.TrimSpace(input), "/") {
 		if m.ta.LineCount() == 1 && !strings.Contains(input, " ") {
 			return input

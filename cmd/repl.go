@@ -7,7 +7,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/mars/marspi-cli/internal/config"
 	"github.com/mars/marspi-cli/internal/events"
 	"github.com/mars/marspi-cli/internal/runtime"
 	"github.com/mars/marspi-cli/internal/tui"
@@ -20,13 +19,10 @@ func (a *App) runTUI(parent context.Context, active *runtime.Session) error {
 	if a.routed != nil {
 		mode = fmt.Sprintf("smart-routing[%d]", a.routed.TotalProviders())
 	}
-	header := fmt.Sprintf("Marspi Cli v%s · %s · %s", config.Version, mode, a.cfg.ProjectRoot)
-	if logx.Enabled() {
-		header += " · debug"
-	}
-
 	ctx, cancel := context.WithCancel(parent)
-	model := tui.New(ctx, active, header)
+	model := tui.New(ctx, active, tui.Workspace{
+		Root: a.cfg.ProjectRoot, Model: mode, Permission: string(a.permission), Debug: logx.Enabled(),
+	})
 	a.console.SetHooks(&ui.Hooks{
 		Silent: true, OnEvent: model.Post,
 		Confirm: func(message string) bool {

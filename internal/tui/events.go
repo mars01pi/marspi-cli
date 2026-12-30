@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -134,7 +134,7 @@ func (m *Model) RenderEvent(ev ui.Event) {
 		m.appendHist("warning", ev.Text)
 		m.streamDirty = true
 	case ui.EvStatus:
-		m.statusBar = ev.Text
+		m.usage = singleLine(ev.Text)
 	case ui.EvSpinner:
 		if ev.Style == "start" {
 			m.spinText = ev.Text
@@ -154,62 +154,37 @@ func (m *Model) renderToolDone(ev ui.Event) {
 		fallback += "  " + truncateRunes(p, 72)
 	}
 
+	style, marker := "tool-fail", "✗ "
 	switch ev.ToolStatus {
 	case toolresult.Completed:
-		// 成功：一行 ✓ name preview，不展开结果（对齐 Cursor 默认折叠）
-		m.upgradeOrAppendTool(ev, "tool-ok", "✓ "+fallback)
-		if replToolOKPreviewMax > 0 {
-			show := ev.ToolResultLines
-			if len(show) > replToolOKPreviewMax {
-				show = show[:replToolOKPreviewMax]
-			}
-			for i, line := range show {
-				prefix := "   "
-				if i == 0 {
-					prefix = "  ⎿  "
-				}
-				m.appendHist("tool-result", prefix+line)
-			}
+		style, marker = "tool-ok", "✓ "
+	case toolresult.Denied, toolresult.Canceled, toolresult.Timeout:
+		marker = "✗ " + i18n.T("tool."+ev.ToolStatus) + " · "
+	}
+	index := len(m.histItems)
+	for i := index - 1; i >= 0; i-- {
+		item := m.histItems[i]
+		if item.Style == "tool" && item.TurnID == ev.TurnID && item.ToolCallID == ev.ToolCallID {
+			fallback = strings.TrimPrefix(item.Text, "› ")
+			index = i
+			break
 		}
-	default:
-		m.upgradeOrAppendTool(ev, "tool-fail", "✗ "+fallback)
-		switch ev.ToolStatus {
-		case toolresult.Denied, toolresult.Canceled, toolresult.Timeout:
-			m.appendHist("warning", i18n.T("tool."+ev.ToolStatus))
-		}
-		show := ev.ToolResultLines
-		if len(show) > replToolFailPreview {
-			show = show[:replToolFailPreview]
-		}
-		for i, line := range show {
-			prefix := "   "
-			if i == 0 {
-				prefix = "  ⎿  "
-			}
-			m.appendHist("tool-result", prefix+line)
-		}
-		if more := len(ev.ToolResultLines) - len(show); more > 0 {
-			m.appendHist("tool-result", fmt.Sprintf("  ⎿  … %d more lines", more))
-		}
+	}
+	header := HistoryItem{Style: style, Text: marker + fallback, TurnID: ev.TurnID, ToolCallID: ev.ToolCallID}
+	if index == len(m.histItems) {
+		m.histItems = append(m.histItems, header)
+	} else {
+		m.histItems[index] = header
+	}
+	// Keep the event's bounded preview beside its own call even when other
+	// agents have started tools in the meantime.
+	if preview := strings.TrimRight(strings.Join(ev.ToolResultLines, "\n"), "\r\n"); preview != "" {
+		m.histItems = slices.Insert(m.histItems, index+1, HistoryItem{
+			Style: "tool-result", Text: preview,
+			TurnID: ev.TurnID, ToolCallID: ev.ToolCallID,
+		})
 	}
 	m.streamDirty = true
-}
-
-func (m *Model) upgradeOrAppendTool(event ui.Event, style, text string) {
-	for index := len(m.histItems) - 1; index >= 0; index-- {
-		item := &m.histItems[index]
-		if item.Style != "tool" || item.TurnID != event.TurnID || item.ToolCallID != event.ToolCallID {
-			continue
-		}
-		prefix := "✓ "
-		if style == "tool-fail" {
-			prefix = "✗ "
-		}
-		item.Style = style
-		item.Text = prefix + strings.TrimPrefix(item.Text, "› ")
-		return
-	}
-	m.appendHist(style, text)
 }
 
 func truncateRunes(s string, max int) string {
@@ -248,13 +223,10 @@ func (m *Model) finishAgent() {
 	m.running = false
 	m.spinText = ""
 	if m.inConfirm() {
-		m.endConfirm(false)
+		m.endConfirm()
 	}
 	m.flushAllLiveStreams()
 	// The user may have started another draft while this task was running.
 	m.resizeViewport()
-	// 保留最后一轮 token 状态，比立刻盖回 help hint 更有用。
-	if !strings.HasPrefix(m.statusBar, "round ") {
-		m.statusBar = replHelpHint
-	}
+	m.statusBar = ""
 }

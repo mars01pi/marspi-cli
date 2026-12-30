@@ -21,7 +21,7 @@ import (
 
 func completionScreen(t *testing.T) *tui.Model {
 	t.Helper()
-	m := tui.New(t.Context(), nil, "test")
+	m := tui.New(t.Context(), nil, tui.Workspace{})
 	m.Update(tea.WindowSizeMsg{Width: 96, Height: 24})
 	return m
 }
@@ -36,7 +36,7 @@ func commandScreen(t *testing.T, model llm.Model) *tui.Model {
 		t.Fatal(err)
 	}
 	t.Cleanup(session.Close)
-	screen := tui.New(t.Context(), session, "test")
+	screen := tui.New(t.Context(), session, tui.Workspace{})
 	screen.Update(tea.WindowSizeMsg{Width: 96, Height: 24})
 	printer.SetHooks(&ui.Hooks{Silent: true, OnEvent: screen.Post})
 	return screen

@@ -26,7 +26,7 @@ func RenderAgentEvent(post func(Event), ev events.Event) {
 	switch ev.Type {
 	case agent.EventRunStart, agent.EventRunEnd:
 	case agent.EventTurnStart:
-		label := fmt.Sprintf("── round %d ──", ev.Iteration)
+		label := fmt.Sprintf(i18n.T("tui.round"), ev.Iteration)
 		if ev.AgentID != "" {
 			label = ev.AgentID + " " + label
 		}
@@ -38,7 +38,7 @@ func RenderAgentEvent(post func(Event), ev events.Event) {
 		send(Event{Kind: EvSpinner, Style: "stop"})
 		if ev.MaxContext > 0 {
 			pct := ev.ContextTokens * 100 / ev.MaxContext
-			send(Event{Kind: EvStatus, Text: fmt.Sprintf("round %d | %s in / %s out | ctx %d%%",
+			send(Event{Kind: EvStatus, Text: fmt.Sprintf(i18n.T("tui.usage"),
 				ev.Iteration, fmtK(ev.Usage.PromptTokens), fmtK(ev.Usage.CompletionTokens), pct)})
 		}
 	case agent.EventMessageStart:

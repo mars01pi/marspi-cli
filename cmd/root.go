@@ -33,16 +33,17 @@ var ErrConfig = errors.New("configuration incomplete")
 
 // App 聚合一次 CLI 运行的全部组件。
 type App struct {
-	cfg      *config.Config
-	console  *ui.Printer
-	input    io.Reader
-	output   io.Writer
-	provider llm.Provider
-	routed   *routing.RoutedProvider
-	registry *tool.Registry
-	source   *tool.Registry
-	prompt   *prompt.System
-	runner   *agent.Runner
+	cfg        *config.Config
+	console    *ui.Printer
+	input      io.Reader
+	output     io.Writer
+	permission permissions.Mode
+	provider   llm.Provider
+	routed     *routing.RoutedProvider
+	registry   *tool.Registry
+	source     *tool.Registry
+	prompt     *prompt.System
+	runner     *agent.Runner
 }
 
 // NewApp 依据配置装配 App。
@@ -152,7 +153,7 @@ func newAppWithIO(cfg *config.Config, console *ui.Printer, readOnlyRoot *os.Root
 	}
 
 	return &App{
-		cfg: cfg, console: console, input: input, output: output, provider: provider, routed: routed, registry: registry, source: source,
+		cfg: cfg, console: console, input: input, output: output, permission: parsedMode, provider: provider, routed: routed, registry: registry, source: source,
 		prompt: sys, runner: runner,
 	}
 }

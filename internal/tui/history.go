@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/mars/marspi-cli/internal/i18n"
 	"github.com/mars/marspi-cli/internal/ui"
 )
@@ -29,7 +31,7 @@ func (m *Model) HistorySnapshot() []HistoryItem {
 func (m *Model) LiveStreamCount() int { return len(m.live) }
 
 func (m *Model) pushUserInput(input string) {
-	m.pushHist("user-label", "You")
+	m.appendHist("user-label", i18n.T("tui.you"))
 	m.pushHist("user", input)
 }
 
@@ -63,9 +65,9 @@ func (m *Model) toggleLastThink() bool {
 			m.autoScroll = false
 			m.rebuildViewport()
 			if m.histItems[i].Expanded {
-				m.statusBar = "Thought expanded · Ctrl+B collapse"
-			} else if !strings.HasPrefix(m.statusBar, "round ") {
-				m.statusBar = replHelpHint
+				m.statusBar = i18n.T("tui.thought")
+			} else {
+				m.statusBar = ""
 			}
 			return true
 		}
@@ -83,7 +85,7 @@ func (m *Model) renderHistItem(item HistoryItem) string {
 		if !item.Expanded {
 			return head
 		}
-		return head + "\n" + indentStyledLines(replThinkStyle, item.Body, false)
+		return head + "\n" + indentStyledLines(replThinkStyle, item.Body)
 	}
 	return m.styleLine(item.Style, item.Text)
 }
@@ -103,9 +105,21 @@ func liveStreamTail(text string, maxLines int) string {
 
 func (m *Model) rebuildViewport() {
 	var b strings.Builder
-	for i, item := range m.histItems {
+	var md markdownBlock
+	for i := 0; i < len(m.histItems); i++ {
+		item := m.histItems[i]
 		if i > 0 {
 			b.WriteByte('\n')
+		}
+		if item.Style == "output" {
+			b.WriteString(md.render(item.Text))
+			continue
+		}
+		md = markdownBlock{}
+		if (item.Style == "tool-ok" || item.Style == "tool-fail") && i+1 < len(m.histItems) && m.histItems[i+1].Style == "tool-result" {
+			i++
+			b.WriteString(m.renderTool(item, m.histItems[i].Text))
+			continue
 		}
 		b.WriteString(m.renderHistItem(item))
 	}
@@ -131,9 +145,13 @@ func (m *Model) rebuildViewport() {
 		}
 		b.WriteString(m.styleLine(ls.style, text))
 	}
-	m.vp.SetContent(b.String())
+	// Viewport clips overflowing lines. Wrap first so resizing never loses
+	// the end of code, tool previews or the user's prompt.
+	m.vp.SetContent(ansi.Wrap(b.String(), max(1, m.vp.Width), ""))
 	if m.autoScroll {
 		m.vp.GotoBottom()
+	} else {
+		m.vp.SetYOffset(m.vp.YOffset)
 	}
 }
 

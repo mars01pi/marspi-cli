@@ -48,7 +48,7 @@ func TestShellFailureReachesModelAndBothTerminals(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	model := tui.New(t.Context(), session, "test")
+	model := tui.New(t.Context(), session, tui.Workspace{})
 	plain := ui.NewPrinter()
 	var lines []ui.Event
 	plain.SetHooks(&ui.Hooks{Silent: true, OnEvent: func(e ui.Event) { lines = append(lines, e) }})
